@@ -1,3 +1,4 @@
+const scheduler = require('./scheduler');
 const { Markup } = require('telegraf');
 const { btn } = require('../utils/keyboards');
 const subscriptionsDb = require('../db/subscriptions');
@@ -74,14 +75,7 @@ async function processDueRenewals(telegram) {
 function start(bot) {
   const intervalMs = Math.max(1, config.AUTO_RENEW_CHECK_INTERVAL_MINUTES) * 60 * 1000;
 
-  const run = () => {
-    processDueRenewals(bot.telegram).catch(err => {
-      console.error('[autoRenew] run failed:', err.message);
-    });
-  };
-
-  run();
-  setInterval(run, intervalMs);
+  scheduler.every('autoRenew', intervalMs, () => processDueRenewals(bot.telegram));
 
   console.log(`[autoRenew] Checking for renewals due every ${config.AUTO_RENEW_CHECK_INTERVAL_MINUTES} minute(s).`);
 }

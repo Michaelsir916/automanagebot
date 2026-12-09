@@ -4,6 +4,7 @@ const { reconcilePayments } = require('../services/payments');
 const { reconcileRefunds } = require('../services/refunds');
 const { purgeExpiredStates } = require('../state');
 const config = require('../config');
+const scheduler = require('./scheduler');
 const { notifyAdmins } = require('../utils/notify');
 const { errText, sleep } = require('../utils/resilience');
 const { escapeHtml } = require('../utils/format');
@@ -66,24 +67,13 @@ async function maintenance(telegram, now = new Date()) {
 }
 
 function start(bot) {
-  let busy = false;
   let tick = 0;
-  const run = async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      await runOnce(bot.telegram);
-      // Housekeeping is heavier; do it about once a minute.
-      tick += 1;
-      if (tick % Math.max(1, Math.round(60 / config.JOB_POLL_SECONDS)) === 1) await maintenance(bot.telegram);
-    } catch (err) {
-      console.error('[jobs] run failed:', errText(err));
-    } finally {
-      busy = false;
-    }
-  };
-  run();
-  setInterval(run, config.JOB_POLL_SECONDS * 1000);
+  scheduler.every('jobs', config.JOB_POLL_SECONDS * 1000, async () => {
+    await runOnce(bot.telegram);
+    // Housekeeping is heavier; do it about once a minute.
+    tick += 1;
+    if (tick % Math.max(1, Math.round(60 / config.JOB_POLL_SECONDS)) === 1) await maintenance(bot.telegram);
+  });
   console.log(`[jobs] Durable job runner started (every ${config.JOB_POLL_SECONDS}s).`);
 }
 

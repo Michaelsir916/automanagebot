@@ -1,3 +1,4 @@
+const scheduler = require('./scheduler');
 const { Markup } = require('telegraf');
 const subscriptionsDb = require('../db/subscriptions');
 const plansDb = require('../db/plans');
@@ -37,8 +38,9 @@ async function sweepReminders(telegram, now = new Date()) {
   const days = dayList(settingsDb.get('reminderDays'), [3, 1]);
   if (!days.length) return;
 
-  for (const g of subscriptionsDb.listGroups()) {
-    if (g.status !== 'active') continue;
+  // Only subscriptions that expire inside the largest reminder window are loaded.
+  const until = new Date(now.getTime() + days[days.length - 1] * DAY);
+  for (const g of subscriptionsDb.listActiveGroupsEndingBefore(until, now)) {
     const left = new Date(g.expiresAt) - now;
     if (left <= 0) continue;
 
@@ -86,14 +88,13 @@ async function sweepWinback(telegram, now = new Date()) {
   const first = days[0];
   const last = days.length > 1 ? days[days.length - 1] : null;
   const pct = Math.min(90, Number(s.winbackDiscountPct));
-  const groups = subscriptionsDb.listGroups();
-  const activeUsers = new Set(
-    groups.filter(g => g.status === 'active' && new Date(g.expiresAt) > now).map(g => String(g.userId))
-  );
 
-  for (const g of groups) {
-    if (g.status !== 'expired') continue;
-    if (activeUsers.has(String(g.userId))) continue;
+  // Only groups that expired inside the win-back window are loaded.
+  const windowStart = new Date(now.getTime() - ((last || first) + 2) * DAY);
+  const windowEnd = new Date(now.getTime() - first * DAY);
+
+  for (const g of subscriptionsDb.listExpiredGroupsBetween(windowStart, windowEnd)) {
+    if (subscriptionsDb.hasActive(g.userId, now)) continue;
     if (bansDb.isBanned(g.userId)) continue;
 
     const age = now - new Date(g.expiresAt);
@@ -102,9 +103,8 @@ async function sweepWinback(telegram, now = new Date()) {
     // --- first message + coupon ---
     if (!g.flags[`winback_${first}`] && age >= first * DAY && age < (first + 2) * DAY) {
       // Skip if this user already got a win-back coupon from another group recently.
-      const already = groups.some(o =>
-        String(o.userId) === String(g.userId) && o.groupId !== g.groupId && o.flags[`winback_${first}`]
-        && now - new Date(o.expiresAt) < 30 * DAY);
+      const already = subscriptionsDb.listGroupsByUser(g.userId).some(o =>
+        o.groupId !== g.groupId && o.flags[`winback_${first}`] && now - new Date(o.expiresAt) < 30 * DAY);
       if (already) { subscriptionsDb.setGroupFlag(g.groupId, `winback_${first}`, 'skipped'); continue; }
 
       const validDays = (last ? last - first : 4) + 3;
@@ -170,8 +170,7 @@ function start(bot) {
     await safe('winback', () => sweepWinback(bot.telegram))();
     await safe('backup', () => maybeBackup(bot.telegram))();
   });
-  setTimeout(tick, 20 * 1000);          // shortly after startup
-  setInterval(tick, 15 * 60 * 1000);    // then every 15 minutes
+  scheduler.every('reminders', 15 * 60 * 1000, tick, 20 * 1000); // first run shortly after startup
   console.log('[reminders] Expiry reminders, win-back and auto-backup scheduled.');
 }
 

@@ -1,3 +1,4 @@
+const scheduler = require('./scheduler');
 const { Markup } = require('telegraf');
 const subscriptionsDb = require('../db/subscriptions');
 const removedMembersDb = require('../db/removedMembers');
@@ -79,14 +80,8 @@ async function sweepExpiredSubscriptions(telegram, now = new Date()) {
 function start(bot) {
   const intervalMs = Math.max(1, config.SUBSCRIPTION_CHECK_INTERVAL_MINUTES) * 60 * 1000;
 
-  const run = () => {
-    sweepExpiredSubscriptions(bot.telegram).catch(err => {
-      console.error('[subscriptionExpiry] sweep failed:', err.message);
-    });
-  };
-
-  run(); // catch anything that expired while the bot was offline
-  setInterval(run, intervalMs);
+  // Runs right away too: catches anything that expired while the bot was offline.
+  scheduler.every('subscriptionExpiry', intervalMs, () => sweepExpiredSubscriptions(bot.telegram));
 
   console.log(`[subscriptionExpiry] Checking for expired subscriptions every ${config.SUBSCRIPTION_CHECK_INTERVAL_MINUTES} minute(s).`);
 }
