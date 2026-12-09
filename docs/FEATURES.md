@@ -8,7 +8,7 @@ This document describes what the code actually does, and its limits.
   number 1-10000, payload `recharge_<userId>_<timestamp>`, payer must equal the
   user in the payload, banned users refused). It never credits anything.
 * **Successful payment** is keyed by Telegram's `telegram_payment_charge_id` in
-  `data/payments.json`. Lifecycle: `received → credited`, or `rejected`,
+  the `payments` table in `data/bot.db`. Lifecycle: `received → credited`, or `rejected`,
   `refunding → refunded`. A re-delivered update, a restart or two concurrent
   deliveries credit the wallet once.
 * A payment that arrives but fails validation is stored as `rejected`, is
@@ -21,7 +21,7 @@ This document describes what the code actually does, and its limits.
   processed again after restart.
 * `/paysupport` explains the support flow and opens the existing ticket flow.
 
-## 2. Refunds (`src/services/refunds.js`, ledger `data/refunds.json`)
+## 2. Refunds (`src/services/refunds.js`, ledger: `refunds` table in `data/bot.db`)
 
 * Refunds are separate records. The payment keeps its history and changes only
   its status.
@@ -46,7 +46,7 @@ over its links, so a per-link misuse refund cannot exceed the price.
 
 ## 4. Durable jobs (`src/db/jobs.js`, `src/jobs/jobRunner.js`)
 
-Member removal and link revocation are queued in `data/jobs.json` and survive
+Member removal and link revocation are queued in the `jobs` table of `data/bot.db` and survive
 restarts. Retries use exponential backoff with jitter (30 s up to 6 h) for
 `JOB_MAX_ATTEMPTS` attempts, then the job is `dead` and admins are alerted once.
 `/jobs` shows the queue; super admins can retry dead jobs.
@@ -82,7 +82,7 @@ adjustments, channel/plan edits, manual links).
 ## 8. Membership history (`/memberlog`)
 
 Joins, leaves, removals and bans seen through `chat_member` updates are stored
-in `data/membership_events.json` (capped at 20,000). **Coverage limits:** the
+in the `membership_events` table of `data/bot.db` (capped at 20,000). **Coverage limits:** the
 Bot API cannot list existing members or replay history, so nothing before the
 first recorded event is known, events are only seen while the bot runs and is
 a channel admin, and the report always prints the "observed since" date. The
