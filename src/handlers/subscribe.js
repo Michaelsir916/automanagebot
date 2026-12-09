@@ -1,4 +1,5 @@
 const { Markup } = require('telegraf');
+const { createRecent } = require('../utils/recent');
 const plansDb = require('../db/plans');
 const channelsDb = require('../db/channels');
 const linksDb = require('../db/links');
@@ -26,8 +27,7 @@ function durationLabel(userId, days) {
 // A laggy client can still show an old "Confirm" button after the purchase
 // already went through. Remember finished purchases for a short while and
 // refuse to repeat the same one.
-const recentBuys = new Map();
-const REPEAT_WINDOW_MS = 25 * 1000;
+const recentBuys = createRecent(25 * 1000);
 
 function channelTitles(channelIds) {
   return channelIds
@@ -216,8 +216,7 @@ async function doPurchase(ctx, plan) {
   if (plan.oncePerUser && usersDb.hasUsedTrial(userId, plan.id)) return ctx.reply(t(userId, 'trial_used'), back);
 
   const repeatKey = `${userId}:${plan.id}`;
-  const lastDone = recentBuys.get(repeatKey);
-  if (lastDone && Date.now() - lastDone < REPEAT_WINDOW_MS) {
+  if (recentBuys.has(repeatKey)) {
     // Same purchase just completed - don't charge twice, show subscriptions.
     const { text, kb } = mySubsScreen(userId);
     return ctx.reply(text, { parse_mode: 'HTML', ...kb });
@@ -242,7 +241,7 @@ async function doPurchase(ctx, plan) {
   });
   if (!debited) return showConfirm(ctx, plan); // shows the "insufficient" screen
   const txn = debited.transactions[debited.transactions.length - 1];
-  recentBuys.set(repeatKey, Date.now());
+  recentBuys.mark(repeatKey);
 
   const receipt = t(userId, 'receipt_purchase', {
     id: txn.id, amount: fmtNum(q.final), balance: fmtNum(debited.balance), date: fmtDate(new Date())
@@ -283,7 +282,7 @@ async function doPurchase(ctx, plan) {
       reason: err.message === 'no channels available' ? 'no channels available' : 'fulfillment failed',
       meta: { planId: plan.id }
     });
-    recentBuys.delete(repeatKey);
+    recentBuys.forget(repeatKey);
     return ctx.reply(t(userId, err.message === 'no channels available' ? 'no_channels_in_plan' : 'purchase_failed'), back);
   }
 

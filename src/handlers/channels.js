@@ -1,4 +1,5 @@
 const { Markup } = require('telegraf');
+const { createRecent } = require('../utils/recent');
 const channelsDb = require('../db/channels');
 const walletsDb = require('../db/wallets');
 const linksDb = require('../db/links');
@@ -23,8 +24,7 @@ function priceForUser(channel, userId) {
   return channel.price;
 }
 
-const recentUnlocks = new Map();
-const REPEAT_WINDOW_MS = 25 * 1000;
+const recentUnlocks = createRecent(25 * 1000);
 
 function register(bot) {
   bot.action('menu_channels', async ctx => {
@@ -77,8 +77,7 @@ function register(bot) {
     if (!channel || !channel.active) return ctx.reply(t(userId, 'channel_unavailable'), back);
 
     const repeatKey = `${userId}:${channel.id}`;
-    const last = recentUnlocks.get(repeatKey);
-    if (last && Date.now() - last < REPEAT_WINDOW_MS) return; // same unlock just finished
+    if (recentUnlocks.has(repeatKey)) return; // same unlock just finished
 
     const price = priceForUser(channel, userId);
     const balance = walletsDb.getBalance(userId);
@@ -120,7 +119,7 @@ function register(bot) {
         }), { parse_mode: 'HTML', ...back });
       }
       paidTxn = debited.transactions[debited.transactions.length - 1];
-      recentUnlocks.set(repeatKey, Date.now());
+      recentUnlocks.mark(repeatKey);
 
       // Paying again is how a user "renews" - always clear any earlier
       // expiry block so their fresh link actually works.
@@ -147,7 +146,7 @@ function register(bot) {
         linksDb.update(issued.record.id, { status: 'revoked' });
         access.enqueueRevoke({ chatId: channel.chatId, inviteLink: issued.invite.invite_link, linkId: issued.record.id });
       }
-      recentUnlocks.delete(repeatKey);
+      recentUnlocks.forget(repeatKey);
       return ctx.reply(t(userId, 'channel_unlock_failed'), back);
     }
 

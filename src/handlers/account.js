@@ -63,11 +63,7 @@ function referralStats(userId) {
 }
 
 function leaderboard(limit = 10) {
-  const counts = new Map();
-  usersDb.list().forEach(u => {
-    if (u.referredBy && u.referralRewarded) counts.set(u.referredBy, (counts.get(u.referredBy) || 0) + 1);
-  });
-  return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, limit);
+  return usersDb.topReferrers(limit);
 }
 
 function register(bot) {
