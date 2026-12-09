@@ -69,11 +69,8 @@ test('wallet refunds reduce net plan sales; renewals are counted separately', ()
 });
 
 test('payments written by older versions (no status) still count as received', () => {
-  paymentsDb.add('5', 70, 'legacy_charge');
-  const raw = require('../src/db/atomicWrite');
-  const file = require('path').join(process.env.BOT_DATA_DIR, 'payments.json');
-  const data = raw.readJSON(file, { payments: [] });
-  delete data.payments[0].status;
-  raw.writeJSON(file, data);
+  const legacy = require('../src/db/legacy');
+  const rec = { id: 'pay_old', userId: '5', stars: 70, telegramPaymentChargeId: 'legacy_charge', date: new Date().toISOString() };
+  legacy.importFiles({ 'payments.json': { payments: [rec] } });
   assert.strictEqual(stats.summary(0).starsGross, 70);
 });

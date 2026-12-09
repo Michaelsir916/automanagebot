@@ -30,9 +30,9 @@ test('one payment grants exactly one entitlement per configured channel, all lin
   assert.ok(subs.every(s => s.purchaseTxnId === 'txn_purchase_1' && s.pricePaid === 50));
   assert.deepStrictEqual(subs.map(s => s.channelId).sort(), ['ch_1', 'ch_2', 'ch_3']);
   // the bundle price is split over the links, so per-link refunds can never exceed the price
-  const linkTotal = linksDb.listAll().reduce((sum, l) => sum + l.price, 0);
+  const linkTotal = linksDb.listByOwner(USER).reduce((sum, l) => sum + l.price, 0);
   assert.ok(Math.abs(linkTotal - 50) < 0.05);
-  assert.ok(linksDb.listAll().every(l => l.status === 'pending' && l.ownerUserId === USER && l.expiresAt));
+  assert.ok(linksDb.listByOwner(USER).every(l => l.status === 'pending' && l.ownerUserId === USER && l.expiresAt));
 });
 
 test('partial failure across a multi-channel plan creates nothing and revokes the links already made', async () => {
@@ -47,7 +47,7 @@ test('partial failure across a multi-channel plan creates nothing and revokes th
   removedDb.add('ch_1', USER, 'subscription_expired');
   await assert.rejects(fulfillPlanPurchase(tg, plan, USER, 50, 'txn_2'), /not enough rights/);
   assert.strictEqual(subsDb.listAll().length, 0);
-  assert.ok(linksDb.listAll().every(l => l.status === 'revoked'));
+  assert.ok(linksDb.listByOwner(USER).every(l => l.status === 'revoked'));
   assert.strictEqual(jobsDb.list('pending').filter(j => j.type === 'revoke_link').length, 2);
   assert.ok(removedDb.isRemoved('ch_1', USER)); // the old block is only cleared after full success
 });
@@ -62,13 +62,15 @@ test('repeating the refund for a failed purchase pays the user back exactly once
 });
 
 test('a database error while storing a link revokes the freshly created invite', async () => {
-  const fs = require('fs');
-  const path = require('path');
+  const { q } = require('../src/db/sqlite');
   const tg = h.fakeTelegram();
   const ch = channelsDb.getById('ch_1');
-  // Make links.json unwritable by replacing it with a directory.
-  fs.mkdirSync(path.join(process.env.BOT_DATA_DIR, 'links.json'), { recursive: true });
-  await assert.rejects(require('../src/services/access').issueLink(tg, ch, USER, { type: 'plan' }));
+  // Break the links table so storing the link fails.
+  q('ALTER TABLE links RENAME TO links_broken').run();
+  try {
+    await assert.rejects(require('../src/services/access').issueLink(tg, ch, USER, { type: 'plan' }));
+  } finally {
+    q('ALTER TABLE links_broken RENAME TO links').run();
+  }
   assert.strictEqual(jobsDb.list('pending').filter(j => j.type === 'revoke_link').length, 1);
-  fs.rmSync(path.join(process.env.BOT_DATA_DIR, 'links.json'), { recursive: true, force: true });
 });

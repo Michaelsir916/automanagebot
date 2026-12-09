@@ -30,6 +30,7 @@ function setup() {
 
 // Wipe every stored file between tests.
 function resetData() {
+  require('../src/db/sqlite').close();
   const dir = process.env.BOT_DATA_DIR;
   for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
 }
