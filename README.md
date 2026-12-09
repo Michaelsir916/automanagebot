@@ -254,7 +254,7 @@ telegram-paid-access-bot/
 ## 🔒 Security Model
 
 - **Deduct-after-success** — wallet balance is only debited *after* the invite link is successfully created, so a Telegram API failure never charges a user for nothing
-- **Single source of truth per link** — every issued link is tracked with its owner, status, and price in `data/links.json`
+- **Single source of truth per link** — every issued link is tracked with its owner, status, and price in the `links` table of `data/bot.db`
 - **Immediate revocation** — the moment a link is used, it's revoked on Telegram's side; a screenshot of an already-used link is worthless
 - **Two independent guards** — `chat_join_request` handles the normal flow, `chat_member` catches anything that slips through another route
 - **Bootstrap admins can't be locked out** — `ADMIN_IDS` in `.env` always has full access, regardless of what's in `data/admins.json`
@@ -263,14 +263,12 @@ telegram-paid-access-bot/
 
 ## 💾 Data Storage
 
-Plain JSON files under `data/` (git-ignored, created automatically on first run), written **atomically** — to a temp file, then renamed — so a crash mid-write never corrupts your data.
+Everything that grows with users or activity (users, wallets, payments, subscriptions, invite links, jobs, refunds, coupons, tickets, UPI payments, removed members, membership events) is stored in a SQLite database (`data/bot.db`, Node's built-in `node:sqlite`, Node.js 22.5+). Only small admin-managed settings stay as JSON files under `data/` (git-ignored, created automatically), written **atomically** — to a temp file, then renamed. On first start, old JSON files for the moved data are imported once and renamed to `*.migrated`.
 
 | File | Contents |
 |---|---|
 | `channels.json` | Configured channels, prices, active status |
-| `wallets.json` | Balances and full transaction history per user |
-| `links.json` | Every invite link ever issued and its status |
-| `payments.json` | Stars recharge history |
+| `bot.db` | Users, wallets, payments, subscriptions, links, jobs, refunds, coupons, tickets, UPI payments, removed members, membership events (SQLite) |
 | `admins.json` | Moderators added beyond the bootstrap `ADMIN_IDS` |
 | `bans.json` | Banned users |
 

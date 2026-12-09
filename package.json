@@ -1,6 +1,6 @@
 {
   "name": "telegram-paid-access-bot",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Wallet-based paid channel access bot using Telegram Stars, with join-request gating, misuse detection, and a full admin panel.",
   "main": "src/bot.js",
   "scripts": {
@@ -11,7 +11,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.5"
   },
   "dependencies": {
     "telegraf": "^4.16.3",
