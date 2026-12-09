@@ -10,15 +10,15 @@ const { paginate, pagerButtons } = require('../../utils/paginate');
 
 function register(bot) {
   const showRemoved = async (ctx, page) => {
-    const list = removedMembersDb.list();
-    if (list.length === 0) {
+    const total = removedMembersDb.count();
+    if (total === 0) {
       return ctx.reply(
         '✅ No removed members right now.',
         Markup.inlineKeyboard([[Markup.button.callback('⬅️ Back', 'admin_back')]])
       );
     }
-    const pg = paginate(list, page, 15);
-    const lines = pg.items.map(r => {
+    const pg = paginate({ length: total }, page, 15);
+    const lines = removedMembersDb.page(15, pg.page * 15).map(r => {
       const channel = channelsDb.getById(r.channelId);
       const channelTitle = channel ? channel.title : r.channelId;
       return `${r.userId} — ${escapeHtml(channelTitle)} (${escapeHtml(r.reason)}, ${new Date(r.removedAt).toLocaleDateString()})`;
@@ -59,7 +59,7 @@ function register(bot) {
     if (!/^\d+$/.test(targetId)) return ctx.reply('Invalid user ID.');
     setState(ctx.from.id, 'admin_removed_clear_channel', { targetId });
 
-    const entries = removedMembersDb.list().filter(r => String(r.userId) === targetId);
+    const entries = removedMembersDb.listByUser(targetId);
     if (entries.length === 0) {
       clearState(ctx.from.id);
       return ctx.reply('This user is not on the removed-members list for any channel.');

@@ -3,7 +3,7 @@ const adminsDb = require('../../db/admins');
 const plansDb = require('../../db/plans');
 const usersDb = require('../../db/users');
 const auditDb = require('../../db/audit');
-const { segmentUserIds } = require('../../services/stats');
+const { segmentCount, segmentBatch } = require('../../services/stats');
 const { setState, getState, clearState } = require('../../state');
 const { btn, btnPrimary, btnSuccess, btnDanger, grid } = require('../../utils/keyboards');
 const { escapeHtml } = require('../../utils/format');
@@ -35,9 +35,9 @@ function register(bot) {
   bot.action('admin_broadcast', async ctx => {
     if (!guard(ctx)) return;
     clearState(ctx.from.id);
-    const buttons = SEGMENTS.map(([key, label]) => btnPrimary(`${label} (${segmentUserIds(key).length})`, `bc_seg_${key}`));
+    const buttons = SEGMENTS.map(([key, label]) => btnPrimary(`${label} (${segmentCount(key)})`, `bc_seg_${key}`));
     const planButtons = plansDb.listActive().slice(0, 6).map(p =>
-      btn(`🎟 ${p.title.slice(0, 18)} (${segmentUserIds('plan:' + p.id).length})`, `bc_seg_plan:${p.id}`));
+      btn(`🎟 ${p.title.slice(0, 18)} (${segmentCount('plan:' + p.id)})`, `bc_seg_plan:${p.id}`));
     const rows = [...grid(buttons, 2), ...grid(planButtons, 2), [btn('⬅️ Back', 'admin_back')]];
     await ctx.reply('📣 <b>Broadcast</b>\n\nWho should receive it? (blocked users are skipped automatically)',
       { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
@@ -46,7 +46,7 @@ function register(bot) {
   bot.action(/^bc_seg_(.+)$/, async ctx => {
     if (!guard(ctx)) return;
     const segment = ctx.match[1];
-    const count = segmentUserIds(segment).length;
+    const count = segmentCount(segment);
     if (!count) return ctx.reply('No users in this group.', Markup.inlineKeyboard([[btn('⬅️ Back', 'admin_broadcast')]]));
     setState(ctx.from.id, 'admin_broadcast_text', { segment });
     await ctx.reply(
@@ -60,7 +60,7 @@ function register(bot) {
     if (!state || state.step !== 'admin_broadcast_text' || !guard(ctx)) return next();
     const text = ctx.message.text;
     if (text.length > 3500) return ctx.reply('Too long (max 3500 characters). Send a shorter message.');
-    const count = segmentUserIds(state.data.segment).length;
+    const count = segmentCount(state.data.segment);
     setState(ctx.from.id, 'admin_broadcast_confirm', { segment: state.data.segment, text });
     await ctx.reply(
       `👀 <b>Preview</b>\n\n📣 ${escapeHtml(text)}\n\n— — —\nTo: <b>${escapeHtml(segmentLabel(state.data.segment))}</b> (${count})`,
@@ -82,34 +82,40 @@ function register(bot) {
     clearState(ctx.from.id);
 
     const { segment, text } = state.data;
-    const ids = segmentUserIds(segment);
+    const now = new Date();
+    const total = segmentCount(segment, now);
     const chatId = ctx.chat.id;
-    const status = await ctx.replyNew(`📣 Sending to ${ids.length} users…`);
-    auditDb.add(ctx.from.id, 'broadcast', `${segment} → ${ids.length} users`);
+    const status = await ctx.replyNew(`📣 Sending to ${total} users…`);
+    auditDb.add(ctx.from.id, 'broadcast', `${segment} → ${total} users`);
 
     // Runs in the background so the admin's button press returns at once
     // (important on a slow connection) and the bot stays responsive.
     (async () => {
       let sent = 0, failed = 0, blocked = 0;
       const update = async final => {
-        const body = `${final ? '✅ Broadcast complete' : '📣 Sending…'}\n\nSent: ${sent}\nBlocked/left: ${blocked}\nFailed: ${failed}\nTotal: ${ids.length}`;
+        const body = `${final ? '✅ Broadcast complete' : '📣 Sending…'}\n\nSent: ${sent}\nBlocked/left: ${blocked}\nFailed: ${failed}\nTotal: ${total}`;
         try { await ctx.telegram.editMessageText(chatId, status.message_id, undefined, body); } catch (e) { /* not critical */ }
       };
       try {
-        for (let i = 0; i < ids.length; i++) {
-          try {
-            await ctx.telegram.sendMessage(ids[i], `📣 ${text}`);
-            sent++;
-          } catch (err) {
-            if (/blocked|deactivated|chat not found/i.test(errText(err))) {
-              blocked++;
-              try { usersDb.markBlocked(ids[i]); } catch (e) { /* ignore */ }
-            } else {
-              failed++;
+        // Recipients are read in small batches, never as one big list.
+        let after = 0, done = 0;
+        for (let batch = segmentBatch(segment, after, 200, now); batch.length; batch = segmentBatch(segment, after, 200, now)) {
+          for (const { rowid, id } of batch) {
+            try {
+              await ctx.telegram.sendMessage(id, `📣 ${text}`);
+              sent++;
+            } catch (err) {
+              if (/blocked|deactivated|chat not found/i.test(errText(err))) {
+                blocked++;
+                try { usersDb.markBlocked(id); } catch (e) { /* ignore */ }
+              } else {
+                failed++;
+              }
             }
+            after = rowid;
+            await sleep(55); // stay under Telegram's ~30 msgs/sec limit
+            if (++done % 40 === 0) await update(false);
           }
-          await sleep(55); // stay under Telegram's ~30 msgs/sec limit
-          if ((i + 1) % 40 === 0) await update(false);
         }
       } finally {
         running = false;
