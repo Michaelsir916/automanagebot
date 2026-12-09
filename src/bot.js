@@ -7,6 +7,7 @@ const settingsDb = require('./db/settings');
 const adminsDb = require('./db/admins');
 const { t } = require('./utils/i18n');
 const { createUpdateDedup } = require('./utils/updateDedup');
+const { rateLimit } = require('./utils/rateLimit');
 const { reconcilePayments } = require('./services/payments');
 const { makeAgent, patchTelegramRetry, resilience, isTransient, errText, sleep } = require('./utils/resilience');
 
@@ -24,6 +25,9 @@ patchTelegramRetry(bot.telegram);
 //    its handlers finished, so a crash mid-payment is still processed again).
 const updateDedup = createUpdateDedup();
 bot.use(updateDedup);
+
+// 0b) Per-user flood guard.
+bot.use(rateLimit());
 
 // 1) Callback-query safety, edit-in-place replies, double-tap lock.
 bot.use(resilience());
@@ -175,5 +179,5 @@ async function registerCommands() {
   console.log('✅ Bot started successfully.');
 })();
 
-process.once('SIGINT', () => { updateDedup.flush(); bot.stop('SIGINT'); });
-process.once('SIGTERM', () => { updateDedup.flush(); bot.stop('SIGTERM'); });
+process.once('SIGINT', () => { updateDedup.flush(); require('./jobs/scheduler').stop(); bot.stop('SIGINT'); require('./db/sqlite').close(); });
+process.once('SIGTERM', () => { updateDedup.flush(); require('./jobs/scheduler').stop(); bot.stop('SIGTERM'); require('./db/sqlite').close(); });
