@@ -8,6 +8,7 @@ const plansDb = require('../db/plans');
 const channelsDb = require('../db/channels');
 const ticketsDb = require('../db/tickets');
 const { dayKey } = require('../utils/format');
+const { q } = require('../db/sqlite');
 
 const SPEND_TYPES = new Set(['plan_purchase', 'channel_unlock', 'plan_renew', 'plan_auto_renew']);
 const RENEWAL_TYPES = new Set(['plan_renew', 'plan_auto_renew']);
@@ -77,48 +78,49 @@ function summary(days, now = new Date()) {
   };
   const addDay = (day, v) => out.byDay.set(day, Math.round(((out.byDay.get(day) || 0) + v) * 100) / 100);
 
-  for (const p of paymentsDb.listAll()) {
+  // Coarse SQL pre-filter (one day of slack for time zones); inRange stays the exact check.
+  const since = days ? new Date(now.getTime() - (days + 1) * 24 * 60 * 60 * 1000).toISOString() : null;
+
+  for (const p of paymentsDb.listSince(since)) {
     const st = paymentsDb.statusOf(p);
     if (st !== 'credited' && st !== 'refunded' && st !== 'refunding') continue;
     if (!inRange(p.date)) continue;
     out.starsGross += p.stars; out.starsCount += 1;
     addDay(dayKey(p.date), p.stars);
   }
-  for (const r of refundsDb.listAll()) {
-    if (r.kind !== 'stars' || r.status !== 'completed' || !r.completedAt || !inRange(r.completedAt)) continue;
+  for (const r of refundsDb.listCompleted(since)) {
+    if (r.kind !== 'stars' || !r.completedAt || !inRange(r.completedAt)) continue;
     out.starsRefunded += r.stars; out.starsRefundCount += 1;
     addDay(dayKey(r.completedAt), -r.stars);
   }
 
-  for (const w of walletsDb.listAll()) {
-    for (const x of w.transactions) {
-      if (!inRange(x.date)) continue;
-      if (x.type === 'upi_recharge') {
-        out.upiCredited += x.amount; out.upiCount += 1;
-      } else if (x.type === 'bonus') {
-        out.bonusGiven += x.amount;
-      } else if (x.type === 'referral_reward') {
-        out.referralPaid += x.amount;
-      } else if (SPEND_TYPES.has(x.type)) {
-        const amt = -x.amount;
-        out.planSales += amt;
-        if (RENEWAL_TYPES.has(x.type)) out.renewals += 1; else out.newPurchases += 1;
-        const name = x.planTitle || x.channelTitle || 'Unknown';
-        const cur = out.byPlan.get(name) || { n: 0, stars: 0 };
-        cur.n += 1; cur.stars += amt;
-        out.byPlan.set(name, cur);
-        const chs = channelsOfTxn(x);
-        const parts = chs.length ? allocateAcrossChannels(amt, chs) : [['unknown', amt]];
-        for (const [id, v] of parts) out.byChannel.set(id, Math.round(((out.byChannel.get(id) || 0) + v) * 100) / 100);
-      } else if (WALLET_REFUND_TYPES.has(x.type)) {
-        out.walletRefunds += x.amount;
-      }
+  for (const x of walletsDb.listTxnsSince(since)) {
+    if (!inRange(x.date)) continue;
+    if (x.type === 'upi_recharge') {
+      out.upiCredited += x.amount; out.upiCount += 1;
+    } else if (x.type === 'bonus') {
+      out.bonusGiven += x.amount;
+    } else if (x.type === 'referral_reward') {
+      out.referralPaid += x.amount;
+    } else if (SPEND_TYPES.has(x.type)) {
+      const amt = -x.amount;
+      out.planSales += amt;
+      if (RENEWAL_TYPES.has(x.type)) out.renewals += 1; else out.newPurchases += 1;
+      const name = x.planTitle || x.channelTitle || 'Unknown';
+      const cur = out.byPlan.get(name) || { n: 0, stars: 0 };
+      cur.n += 1; cur.stars += amt;
+      out.byPlan.set(name, cur);
+      const chs = channelsOfTxn(x);
+      const parts = chs.length ? allocateAcrossChannels(amt, chs) : [['unknown', amt]];
+      for (const [id, v] of parts) out.byChannel.set(id, Math.round(((out.byChannel.get(id) || 0) + v) * 100) / 100);
+    } else if (WALLET_REFUND_TYPES.has(x.type)) {
+      out.walletRefunds += x.amount;
     }
   }
 
   out.starsNet = out.starsGross - out.starsRefunded;
   out.planSalesNet = out.planSales - out.walletRefunds;
-  out.newUsers = usersDb.list().filter(u => inRange(u.joinedAt)).length;
+  out.newUsers = usersDb.joinedSince(since).filter(inRange).length;
   out.topPlans = Array.from(out.byPlan.entries())
     .map(([name, v]) => ({ name, ...v }))
     .sort((a, b) => b.stars - a.stars)
@@ -135,48 +137,51 @@ function summary(days, now = new Date()) {
 // Snapshot for the admin panel header.
 function dashboard(now = new Date()) {
   const today = summary(1, now);
-  const subs = subscriptionsDb.listGroups();
-  const active = subs.filter(g => g.status === 'active' && new Date(g.expiresAt) > now);
-  const activeUsers = new Set(active.map(g => g.userId));
-  const in24h = active.filter(g => new Date(g.expiresAt) - now <= 24 * 60 * 60 * 1000);
   return {
     todayStarsNet: today.starsNet,
     todaySales: today.planSalesNet,
     todayNewUsers: today.newUsers,
-    totalUsers: usersDb.list().length,
-    activeMembers: activeUsers.size,
-    expiring24h: new Set(in24h.map(g => g.userId)).size,
+    totalUsers: usersDb.count(),
+    activeMembers: subscriptionsDb.countActiveUsers(now),
+    expiring24h: subscriptionsDb.countActiveUsers(now, 24 * 60 * 60 * 1000),
     pendingUpi: manualDb.listPending().length,
     openTickets: ticketsDb.listOpen().length
   };
 }
 
-// ---- segments for broadcast / counts ----
-function userSets(now = new Date()) {
-  const users = usersDb.list().filter(u => !u.blocked);
-  const ids = new Set(users.map(u => u.id));
-  const groups = subscriptionsDb.listGroups();
-  const activeUsers = new Set(groups.filter(g => g.status === 'active' && new Date(g.expiresAt) > now).map(g => g.userId));
-  const everSub = new Set(groups.map(g => g.userId));
-  const paid = new Set(walletsDb.listUsersWithRecharge());
-  return { ids, activeUsers, everSub, paid, groups };
-}
+// ---- segments for broadcast / counts (answered by SQL, never loaded into memory) ----
+const NOT_BLOCKED = "NOT COALESCE(json_extract(u.data, '$.blocked'), 0)";
+const PAID = "u.id IN (SELECT user_id FROM wallet_txns WHERE type = 'recharge')";
+const SUBSCRIBED = 'EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = u.id)';
+const ACTIVE = "EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > ?)";
+const ACTIVE_PLAN = "EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > ? AND s.plan_id = ?)";
 
 // segment: 'all' | 'paid' | 'active' | 'expired' | 'never' | 'plan:<planId>'
-function segmentUserIds(segment, now = new Date()) {
-  const { ids, activeUsers, everSub, paid, groups } = userSets(now);
-  const all = Array.from(ids);
-  if (segment === 'all') return all;
-  if (segment === 'paid') return all.filter(id => paid.has(id));
-  if (segment === 'active') return all.filter(id => activeUsers.has(id));
-  if (segment === 'expired') return all.filter(id => everSub.has(id) && !activeUsers.has(id));
-  if (segment === 'never') return all.filter(id => !paid.has(id) && !everSub.has(id));
-  if (segment.startsWith('plan:')) {
-    const planId = segment.slice(5);
-    const holders = new Set(groups.filter(g => g.planId === planId && g.status === 'active' && new Date(g.expiresAt) > now).map(g => g.userId));
-    return all.filter(id => holders.has(id));
-  }
-  return [];
+function segmentFilter(segment, now) {
+  const at = now.toISOString();
+  if (segment === 'all') return { where: '1', params: [] };
+  if (segment === 'paid') return { where: PAID, params: [] };
+  if (segment === 'active') return { where: ACTIVE, params: [at] };
+  if (segment === 'expired') return { where: `${SUBSCRIBED} AND NOT ${ACTIVE}`, params: [at] };
+  if (segment === 'never') return { where: `NOT ${PAID} AND NOT ${SUBSCRIBED}`, params: [] };
+  if (segment.startsWith('plan:')) return { where: ACTIVE_PLAN, params: [at, segment.slice(5)] };
+  return null;
 }
 
-module.exports = { summary, dashboard, segmentUserIds, lastDays, allocateAcrossChannels };
+function segmentCount(segment, now = new Date()) {
+  const f = segmentFilter(segment, now);
+  if (!f) return 0;
+  return q(`SELECT COUNT(*) AS n FROM users u WHERE ${NOT_BLOCKED} AND ${f.where}`).get(...f.params).n;
+}
+
+// Next `limit` recipients after `afterRowid` ([{ rowid, id }], oldest first). Walk the
+// whole segment by passing the last rowid back in; pass the same `now` every time.
+function segmentBatch(segment, afterRowid, limit, now = new Date()) {
+  const f = segmentFilter(segment, now);
+  if (!f) return [];
+  return q(`SELECT u.rowid AS rowid, u.id AS id FROM users u
+            WHERE u.rowid > ? AND ${NOT_BLOCKED} AND ${f.where} ORDER BY u.rowid LIMIT ?`)
+    .all(afterRowid, ...f.params, limit);
+}
+
+module.exports = { summary, dashboard, segmentCount, segmentBatch, lastDays, allocateAcrossChannels };

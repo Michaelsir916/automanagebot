@@ -9,7 +9,7 @@ const { notifyAdmins } = require('../utils/notify');
 // ---------------------------------------------------------------------------
 // Refund policy (documented in docs/FEATURES.md)
 //
-//  * A refund is its own record in data/refunds.json, never an edit of the
+//  * A refund is its own record in the refunds table, never an edit of the
 //    original payment. The payment keeps its history and only changes status.
 //  * Refunding a Telegram Stars charge (refundStarPayment) returns the real
 //    Stars to the payer, so the wallet credit that charge produced (recharge

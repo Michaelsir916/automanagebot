@@ -140,12 +140,10 @@ function revokePendingLinks(channelId, userId) {
 // Pending links past their expiry are closed locally and revoked on Telegram.
 function sweepExpiredLinks(now = new Date()) {
   let n = 0;
-  for (const l of linksDb.listAll()) {
-    if (l.status === 'pending' && l.expiresAt && new Date(l.expiresAt) <= now) {
-      linksDb.update(l.id, { status: 'expired' });
-      enqueueRevoke({ chatId: l.chatId, inviteLink: l.inviteLink, linkId: l.id });
-      n += 1;
-    }
+  for (const l of linksDb.listPendingExpired(now)) {
+    linksDb.update(l.id, { status: 'expired' });
+    enqueueRevoke({ chatId: l.chatId, inviteLink: l.inviteLink, linkId: l.id });
+    n += 1;
   }
   return n;
 }

@@ -3,6 +3,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { writeJSON } = require('../db/atomicWrite');
 const adminsDb = require('../db/admins');
+const legacy = require('../db/legacy');
 const { withRetry } = require('../utils/resilience');
 const { fmtDate } = require('../utils/format');
 
@@ -19,6 +20,7 @@ function collect() {
       try { files[name] = fs.readFileSync(path.join(DATA_DIR, name), 'utf8'); } catch (e) { /* skip unreadable */ }
     }
   }
+  Object.assign(files, legacy.exportFiles());
   return { app: 'automanagebot', version: 2, createdAt: new Date().toISOString(), files };
 }
 
@@ -85,13 +87,17 @@ function parseBackup(buffer) {
   return obj;
 }
 
-// Writes every file atomically. A safety copy of the CURRENT data is saved
-// first, so a wrong restore can itself be undone.
+// Restores the database tables in one transaction and writes the remaining
+// files atomically. A safety copy of the CURRENT data is saved first, so a
+// wrong restore can itself be undone.
 function applyBackup(obj) {
   saveLocal(makeBuffer(), 'pre-restore');
+  const dbFiles = {};
   for (const [name, content] of Object.entries(obj.files)) {
-    writeJSON(path.join(DATA_DIR, name), JSON.parse(content));
+    if (legacy.NAMES.includes(name)) dbFiles[name] = content;
+    else writeJSON(path.join(DATA_DIR, name), JSON.parse(content));
   }
+  legacy.importFiles(dbFiles);
   return Object.keys(obj.files).length;
 }
 
