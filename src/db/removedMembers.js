@@ -1,18 +1,15 @@
-const path = require('path');
-const { DATA_DIR } = require('./dataDir');
-const { readJSON, writeJSON } = require('./atomicWrite');
+const { q } = require('./sqlite');
 
-const FILE = path.join(DATA_DIR, 'removedMembers.json');
-
-function loadAll() {
-  return readJSON(FILE, { removed: {} });
-}
-function saveAll(data) {
-  writeJSON(FILE, data);
-}
+const parseAll = rows => rows.map(r => JSON.parse(r.data));
 
 function key(channelId, userId) {
   return `${channelId}:${userId}`;
+}
+
+function put(k, rec) {
+  q(`INSERT INTO removed_members(key, user_id, data) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET user_id = excluded.user_id, data = excluded.data`)
+    .run(k, String(rec.userId), JSON.stringify(rec));
 }
 
 // Someone who was kicked (subscription expiry, misuse, etc.) lands here.
@@ -21,31 +18,39 @@ function key(channelId, userId) {
 // they're only let back in once they're removed from this list, which
 // happens automatically the moment they buy fresh access again.
 function add(channelId, userId, reason) {
-  const data = loadAll();
-  data.removed[key(channelId, userId)] = {
-    channelId,
-    userId: String(userId),
-    reason,
-    removedAt: new Date().toISOString()
-  };
-  saveAll(data);
+  put(key(channelId, userId), { channelId, userId: String(userId), reason, removedAt: new Date().toISOString() });
 }
 
 function remove(channelId, userId) {
-  const data = loadAll();
-  const k = key(channelId, userId);
-  if (!data.removed[k]) return false;
-  delete data.removed[k];
-  saveAll(data);
-  return true;
+  return q('DELETE FROM removed_members WHERE key = ?').run(key(channelId, userId)).changes > 0;
 }
 
 function isRemoved(channelId, userId) {
-  return !!loadAll().removed[key(channelId, userId)];
+  return !!q('SELECT 1 FROM removed_members WHERE key = ?').get(key(channelId, userId));
 }
 
-function list() {
-  return Object.values(loadAll().removed);
+function count() {
+  return q('SELECT COUNT(*) AS n FROM removed_members').get().n;
 }
 
-module.exports = { add, remove, isRemoved, list };
+// One page of the removed list, oldest first.
+function page(limit, offset) {
+  return parseAll(q('SELECT data FROM removed_members ORDER BY rowid LIMIT ? OFFSET ?').all(limit, offset));
+}
+
+function listByUser(userId) {
+  return parseAll(q('SELECT data FROM removed_members WHERE user_id = ? ORDER BY rowid').all(String(userId)));
+}
+
+function importLegacy(data) {
+  q('DELETE FROM removed_members').run();
+  for (const [k, rec] of Object.entries(data.removed || {})) put(k, rec);
+}
+
+function exportLegacy() {
+  const removed = {};
+  q('SELECT key, data FROM removed_members ORDER BY rowid').all().forEach(r => { removed[r.key] = JSON.parse(r.data); });
+  return { removed };
+}
+
+module.exports = { add, remove, isRemoved, count, page, listByUser, importLegacy, exportLegacy };

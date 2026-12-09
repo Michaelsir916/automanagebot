@@ -1,9 +1,5 @@
-const path = require('path');
-const { DATA_DIR } = require('./dataDir');
-const { readJSON, writeJSON } = require('./atomicWrite');
+const { q } = require('./sqlite');
 const { genId } = require('../utils/ids');
-
-const FILE = path.join(DATA_DIR, 'payments.json');
 
 // Payment lifecycle (one record per Telegram charge, never deleted):
 //   received  - Telegram confirmed the charge, wallet credit not finished yet
@@ -14,20 +10,20 @@ const FILE = path.join(DATA_DIR, 'payments.json');
 // Records written by older versions have no status and count as "credited".
 const STATUSES = ['received', 'credited', 'rejected', 'refunding', 'refunded'];
 
-function loadAll() {
-  return readJSON(FILE, { payments: [] });
-}
-function saveAll(data) {
-  writeJSON(FILE, data);
-}
-
 function statusOf(p) {
   return p.status || 'credited';
 }
 
-// Legacy helper kept for callers that only know "a payment happened".
+// Raw insert, ignored when the charge ID already exists. Also used by legacy import.
+function insertRaw(rec) {
+  return q('INSERT OR IGNORE INTO payments(charge_id, user_id, status, data) VALUES (?, ?, ?, ?)')
+    .run(rec.telegramPaymentChargeId || null, rec.userId == null ? null : String(rec.userId), statusOf(rec), JSON.stringify(rec));
+}
+
+const parse = row => (row ? JSON.parse(row.data) : null);
+const parseAll = rows => rows.map(parse);
+
 function add(userId, stars, chargeId, meta = {}) {
-  const data = loadAll();
   const payment = {
     id: genId('pay'),
     userId,
@@ -37,8 +33,7 @@ function add(userId, stars, chargeId, meta = {}) {
     status: 'credited',
     ...meta
   };
-  data.payments.push(payment);
-  saveAll(data);
+  insertRaw(payment);
   return payment;
 }
 
@@ -47,8 +42,7 @@ function add(userId, stars, chargeId, meta = {}) {
 // update can never create a second payment.
 function begin({ chargeId, providerChargeId = '', userId, stars, currency = 'XTR', payload = '', status = 'received', note = '' }) {
   if (!chargeId) throw new Error('chargeId is required');
-  const data = loadAll();
-  const existing = data.payments.find(p => p.telegramPaymentChargeId === chargeId);
+  const existing = getByCharge(chargeId);
   if (existing) return { record: existing, created: false };
   const record = {
     id: genId('pay'),
@@ -62,42 +56,56 @@ function begin({ chargeId, providerChargeId = '', userId, stars, currency = 'XTR
     status,
     note
   };
-  data.payments.push(record);
-  saveAll(data);
+  insertRaw(record);
   return { record, created: true };
 }
 
 function setStatus(chargeId, status, patch = {}) {
   if (!STATUSES.includes(status)) throw new Error(`Unknown payment status: ${status}`);
-  const data = loadAll();
-  const p = data.payments.find(x => x.telegramPaymentChargeId === chargeId);
+  const p = getByCharge(chargeId);
   if (!p) return null;
   p.status = status;
   p.statusAt = new Date().toISOString();
   Object.assign(p, patch);
-  saveAll(data);
+  q('UPDATE payments SET status = ?, data = ? WHERE charge_id = ?').run(status, JSON.stringify(p), chargeId);
   return p;
 }
 
 function getByCharge(chargeId) {
   if (!chargeId) return null;
-  return loadAll().payments.find(p => p.telegramPaymentChargeId === chargeId) || null;
+  return parse(q('SELECT data FROM payments WHERE charge_id = ?').get(chargeId));
 }
 
 function listByStatus(status) {
-  return loadAll().payments.filter(p => statusOf(p) === status);
+  return parseAll(q('SELECT data FROM payments WHERE status = ? ORDER BY seq').all(status));
 }
 
 function listByUser(userId) {
-  return loadAll().payments.filter(p => String(p.userId) === String(userId));
+  return parseAll(q('SELECT data FROM payments WHERE user_id = ? ORDER BY seq').all(String(userId)));
 }
 
 function listAll() {
-  return loadAll().payments;
+  return parseAll(q('SELECT data FROM payments ORDER BY seq').all());
+}
+
+// Payments dated at or after `since` (ISO), or all of them when null. For statistics.
+function listSince(since) {
+  return parseAll(since
+    ? q("SELECT data FROM payments WHERE json_extract(data, '$.date') >= ? ORDER BY seq").all(since)
+    : q('SELECT data FROM payments ORDER BY seq').all());
 }
 
 function hasCharge(chargeId) {
   return !!getByCharge(chargeId);
 }
 
-module.exports = { add, begin, setStatus, getByCharge, listByStatus, listByUser, listAll, hasCharge, statusOf, STATUSES };
+function importLegacy(data) {
+  q('DELETE FROM payments').run();
+  for (const p of data.payments || []) insertRaw(p);
+}
+
+function exportLegacy() {
+  return { payments: listAll() };
+}
+
+module.exports = { importLegacy, exportLegacy, add, begin, setStatus, getByCharge, listByStatus, listByUser, listAll, listSince, hasCharge, statusOf, STATUSES };

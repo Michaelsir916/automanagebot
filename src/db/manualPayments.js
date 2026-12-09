@@ -1,48 +1,61 @@
-const path = require('path');
-const { DATA_DIR } = require('./dataDir');
-const { readJSON, writeJSON } = require('./atomicWrite');
+const { q } = require('./sqlite');
 const { genId } = require('../utils/ids');
 
-const FILE = path.join(DATA_DIR, 'manualPayments.json');
-
 // status: 'awaiting_proof' | 'pending' | 'approved' | 'rejected' | 'cancelled'
-function loadAll() { return readJSON(FILE, { items: {} }); }
-function saveAll(d) { writeJSON(FILE, d); }
+const parse = row => (row ? JSON.parse(row.data) : null);
+const parseAll = rows => rows.map(parse);
+
+function put(item) {
+  q(`INSERT INTO manual_payments(id, user_id, status, file_unique_id, data) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, status = excluded.status,
+       file_unique_id = excluded.file_unique_id, data = excluded.data`)
+    .run(item.id, String(item.userId), item.status || null, item.fileUniqueId || null, JSON.stringify(item));
+}
 
 function create(userId, rupees, stars) {
-  const data = loadAll();
   const item = {
     id: genId('upi'), userId: String(userId), rupees, stars,
     status: 'awaiting_proof', fileUniqueId: null, fileId: null,
     createdAt: new Date().toISOString(), decidedAt: null, decidedBy: null
   };
-  data.items[item.id] = item;
-  saveAll(data);
+  put(item);
   return item;
 }
 
-function get(id) { return loadAll().items[id] || null; }
+function get(id) {
+  return parse(q('SELECT data FROM manual_payments WHERE id = ?').get(id));
+}
 
 function update(id, patch) {
-  const data = loadAll();
-  if (!data.items[id]) return null;
-  data.items[id] = { ...data.items[id], ...patch };
-  saveAll(data);
-  return data.items[id];
+  const item = get(id);
+  if (!item) return null;
+  const next = { ...item, ...patch };
+  put(next);
+  return next;
 }
 
 function getAwaitingProof(userId) {
-  return Object.values(loadAll().items).find(i => i.userId === String(userId) && i.status === 'awaiting_proof') || null;
+  return parse(q("SELECT data FROM manual_payments WHERE user_id = ? AND status = 'awaiting_proof' ORDER BY rowid LIMIT 1").get(String(userId)));
 }
 
 function proofAlreadyUsed(fileUniqueId) {
-  return Object.values(loadAll().items).some(i => i.fileUniqueId === fileUniqueId && ['pending', 'approved'].includes(i.status));
+  if (!fileUniqueId) return false;
+  return !!q("SELECT 1 FROM manual_payments WHERE file_unique_id = ? AND status IN ('pending', 'approved') LIMIT 1").get(fileUniqueId);
 }
 
 function listPending() {
-  return Object.values(loadAll().items).filter(i => i.status === 'pending');
+  return parseAll(q("SELECT data FROM manual_payments WHERE status = 'pending' ORDER BY rowid").all());
 }
 
-function listAll() { return Object.values(loadAll().items); }
+function importLegacy(data) {
+  q('DELETE FROM manual_payments').run();
+  for (const [id, item] of Object.entries(data.items || {})) put({ ...item, id: item.id || id });
+}
 
-module.exports = { create, get, update, getAwaitingProof, proofAlreadyUsed, listPending, listAll };
+function exportLegacy() {
+  const items = {};
+  q('SELECT id, data FROM manual_payments ORDER BY rowid').all().forEach(r => { items[r.id] = JSON.parse(r.data); });
+  return { items };
+}
+
+module.exports = { create, get, update, getAwaitingProof, proofAlreadyUsed, listPending, importLegacy, exportLegacy };
