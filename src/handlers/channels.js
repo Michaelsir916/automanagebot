@@ -11,17 +11,54 @@ const access = require('../services/access');
 const { creditBackToWallet } = require('../services/refunds');
 const { btn, btnPrimary, btnSuccess, navRow } = require('../utils/keyboards');
 const { t } = require('../utils/i18n');
+const { setState, getState, clearState } = require('../state');
+const { basePrice, daysFor, parseDays, MIN_DAYS, MAX_DAYS } = require('../services/pricing');
 const { escapeHtml, fmtDate, fmtNum } = require('../utils/format');
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
+// What this user pays for `days` days (the days only matter for per-day channels).
 // Admins see a special (usually much lower) test price so they can try the
 // full purchase flow without spending real Stars.
-function priceForUser(channel, userId) {
-  if (adminsDb.isAdmin(userId) && channel.testPrice !== undefined && channel.testPrice !== null) {
-    return channel.testPrice;
+function priceForUser(channel, userId, days = 1) {
+  return basePrice(channel, userId, daysFor(channel, days)).base;
+}
+
+// Per-day channels: the member decides how long they want.
+async function askDays(ctx, channel) {
+  const userId = ctx.from.id;
+  setState(userId, 'awaiting_unlock_days', { channelId: channel.id });
+  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(channel.price) }), {
+    parse_mode: 'HTML',
+    ...Markup.inlineKeyboard([[btn(t(userId, 'cancel'), `view_channel_${channel.id}`)]])
+  });
+}
+
+async function showUnlockConfirm(ctx, channel, days) {
+  const userId = ctx.from.id;
+  const price = priceForUser(channel, userId, days);
+  const balance = walletsDb.getBalance(userId);
+  if (balance < price) {
+    return ctx.reply(
+      t(userId, 'insufficient', { price: fmtNum(price), balance: fmtNum(balance), short: fmtNum(price - balance) }),
+      {
+        parse_mode: 'HTML',
+        ...Markup.inlineKeyboard([
+          [btnSuccess(t(userId, 'btn_recharge_now'), 'wallet_recharge')],
+          navRow(`view_channel_${channel.id}`, t(userId, 'back'), t(userId, 'home'))
+        ])
+      }
+    );
   }
-  return channel.price;
+  return ctx.reply(
+    t(userId, 'unlock_confirm', { title: escapeHtml(channel.title), days, price: fmtNum(price), balance: fmtNum(balance), after: fmtNum(balance - price) }),
+    {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([
+        [btnSuccess(t(userId, 'confirm'), `unlock_${channel.id}_d${days}`), btn(t(userId, 'cancel'), `view_channel_${channel.id}`)]
+      ])
+    }
+  );
 }
 
 const recentUnlocks = createRecent(25 * 1000);
@@ -36,7 +73,7 @@ function register(bot) {
     const rows = list.map(c => {
       const price = priceForUser(c, userId);
       const test = adminsDb.isAdmin(userId) && price !== c.price ? ' (test)' : '';
-      return [btnPrimary(`${c.title} — ${fmtNum(price)}⭐${test}`, `view_channel_${c.id}`)];
+      return [btnPrimary(`${c.title} — ${fmtNum(price)}⭐${c.perDay && !test ? '/day' : ''}${test}`, `view_channel_${c.id}`)];
     });
     rows.push([btn(t(userId, 'home'), 'menu_main')]);
     await ctx.reply(t(userId, 'channels_title'), Markup.inlineKeyboard(rows));
@@ -54,20 +91,44 @@ function register(bot) {
         title: escapeHtml(channel.title),
         desc: channel.description ? `${escapeHtml(channel.description)}\n\n` : '',
         price: fmtNum(price),
-        duration: channel.durationDays ? t(userId, 'channel_duration', { days: channel.durationDays }) : '',
+        unit: channel.perDay && price === channel.price ? t(userId, 'per_day_suffix') : '',
+        duration: channel.perDay
+          ? t(userId, 'channel_choose_days', { min: MIN_DAYS, max: MAX_DAYS })
+          : (channel.durationDays ? t(userId, 'channel_duration', { days: channel.durationDays }) : ''),
         balance: fmtNum(balance)
       }),
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
-          [btnSuccess(t(userId, 'btn_unlock_channel'), `unlock_${channel.id}`)],
+          [btnSuccess(t(userId, channel.perDay ? 'btn_choose_days' : 'btn_unlock_channel'), channel.perDay ? `chdays_${channel.id}` : `unlock_${channel.id}`)],
           navRow('menu_channels', t(userId, 'back'), t(userId, 'home'))
         ])
       }
     );
   });
 
-  bot.action(/^unlock_(\S+)$/, async ctx => {
+  bot.action(/^chdays_(\S+)$/, async ctx => {
+    const userId = ctx.from.id;
+    const channel = channelsDb.getById(ctx.match[1]);
+    if (!channel || !channel.active || !channel.perDay) {
+      return ctx.reply(t(userId, 'channel_unavailable'), Markup.inlineKeyboard([navRow('menu_channels', t(userId, 'back'), t(userId, 'home'))]));
+    }
+    await askDays(ctx, channel);
+  });
+
+  bot.on('text', async (ctx, next) => {
+    const state = getState(ctx.from.id);
+    if (!state || state.step !== 'awaiting_unlock_days') return next();
+    const userId = ctx.from.id;
+    const channel = channelsDb.getById(state.data.channelId);
+    if (!channel || !channel.active) { clearState(userId); return ctx.reply(t(userId, 'channel_unavailable')); }
+    const days = parseDays(ctx.message.text);
+    if (!days) return ctx.reply(t(userId, 'days_invalid', { min: MIN_DAYS, max: MAX_DAYS }));
+    clearState(userId);
+    return showUnlockConfirm(ctx, channel, days);
+  });
+
+  bot.action(/^unlock_(\S+?)(?:_d(\d{1,3}))?$/, async ctx => {
     const userId = ctx.from.id;
     const back = Markup.inlineKeyboard([navRow('menu_channels', t(userId, 'back'), t(userId, 'home'))]);
 
@@ -76,10 +137,14 @@ function register(bot) {
     const channel = channelsDb.getById(ctx.match[1]);
     if (!channel || !channel.active) return ctx.reply(t(userId, 'channel_unavailable'), back);
 
+    const chosen = channel.perDay ? parseDays(ctx.match[2]) : null;
+    if (channel.perDay && !chosen) return askDays(ctx, channel);
+    const days = daysFor(channel, chosen);
+
     const repeatKey = `${userId}:${channel.id}`;
     if (recentUnlocks.has(repeatKey)) return; // same unlock just finished
 
-    const price = priceForUser(channel, userId);
+    const price = priceForUser(channel, userId, days);
     const balance = walletsDb.getBalance(userId);
 
     if (balance < price) {
@@ -108,7 +173,7 @@ function register(bot) {
       issued = await access.issueLink(ctx.telegram, channel, userId, { type: 'paid', price, namePrefix: 'paid' });
 
       const debited = walletsDb.tryDebit(userId, price, 'channel_unlock', {
-        channelId: channel.id, channelTitle: channel.title, channelIds: [channel.id]
+        channelId: channel.id, channelTitle: channel.title, channelIds: [channel.id], days
       });
       if (!debited) {
         // Balance changed while we were talking to Telegram.
@@ -126,8 +191,8 @@ function register(bot) {
       removedMembersDb.remove(channel.id, userId);
 
       let expiry = t(userId, 'lifetime_line');
-      if (channel.durationDays && channel.durationDays > 0) {
-        const sub = subscriptionsDb.start(channel.id, userId, channel.chatId, issued.record.id, channel.durationDays, {
+      if (days > 0) {
+        const sub = subscriptionsDb.start(channel.id, userId, channel.chatId, issued.record.id, days, {
           purchaseTxnId: paidTxn.id, pricePaid: price
         });
         expiry = t(userId, 'expiry_line', { date: fmtDate(sub.expiresAt) });
@@ -163,4 +228,4 @@ function register(bot) {
   });
 }
 
-module.exports = { register, priceForUser };
+module.exports = { register };

@@ -15,7 +15,7 @@ const { setState, getState, clearState, setCoupon, getCoupon, clearCoupon } = re
 const { btn, btnPrimary, btnSuccess, btnDanger, navRow } = require('../utils/keyboards');
 const { t } = require('../utils/i18n');
 const { escapeHtml, fmtDate, fmtNum, timeLeft } = require('../utils/format');
-const { quote } = require('../services/pricing');
+const { quote, parseDays, MIN_DAYS, MAX_DAYS } = require('../services/pricing');
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
@@ -41,8 +41,9 @@ function planIcon(plan) {
 
 // What the user would pay RIGHT NOW (renewal discount included).
 function listLabel(userId, plan) {
-  const q = quote(plan, userId, null);
   const icon = plan.oncePerUser ? '🎁' : planIcon(plan);
+  if (plan.perDay) return `${icon} ${plan.title} — ${fmtNum(plan.price)}⭐/day`;
+  const q = quote(plan, userId, null);
   const price = q.final === 0 ? 'FREE' : `${fmtNum(q.final)}⭐`;
   return `${icon} ${plan.title} — ${price} / ${durationLabel(userId, plan.durationDays)}`;
 }
@@ -79,18 +80,17 @@ function planCardScreen(userId, plan, notice = '') {
       trial: plan.oncePerUser ? t(userId, 'trial_tag') : '',
       desc: plan.description ? `${escapeHtml(plan.description)}\n\n` : '',
       channels: channelTitles(plan.channelIds),
-      duration: durationLabel(userId, plan.durationDays),
-      priceBlock: discountBlock(userId, q),
+      duration: plan.perDay ? t(userId, 'duration_choose', { min: MIN_DAYS, max: MAX_DAYS }) : durationLabel(userId, plan.durationDays),
+      priceBlock: plan.perDay ? t(userId, 'price_per_day', { price: fmtNum(plan.price) }) : discountBlock(userId, q),
       balance: fmtNum(walletsDb.getBalance(userId))
     }) +
     (trialBlocked ? `\n\n${t(userId, 'trial_used')}` : '');
 
   const rows = [];
   if (!trialBlocked) {
-    rows.push([btnSuccess(
-      t(userId, extending ? 'btn_renew_extend' : 'btn_unlock', { price: fmtNum(q.final) }),
-      `plan_confirm_${plan.id}`
-    )]);
+    rows.push([plan.perDay
+      ? btnSuccess(t(userId, extending ? 'btn_extend_days' : 'btn_choose_days'), `plan_days_${plan.id}`)
+      : btnSuccess(t(userId, extending ? 'btn_renew_extend' : 'btn_unlock', { price: fmtNum(q.final) }), `plan_confirm_${plan.id}`)]);
     if (!q.isTest && !plan.oncePerUser) {
       rows.push([q.coupon
         ? btnDanger(t(userId, 'btn_remove_coupon'), `plan_coupon_rm_${plan.id}`)
@@ -106,8 +106,19 @@ async function showPlanCard(ctx, plan, notice = '') {
   return ctx.reply(text, { parse_mode: 'HTML', ...kb });
 }
 
+// Per-day plans: the member decides how long they want.
+async function askDays(ctx, plan) {
+  const userId = ctx.from.id;
+  setState(userId, 'awaiting_days', { planId: plan.id });
+  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(plan.price) }), {
+    parse_mode: 'HTML',
+    ...Markup.inlineKeyboard([[btn(t(userId, 'cancel'), `plan_view_${plan.id}`)]])
+  });
+}
+
 // Confirm screen: shows exactly what will be charged and the balance after.
-async function showConfirm(ctx, plan) {
+// `days` is the member's choice for per-day plans (asked first when missing).
+async function showConfirm(ctx, plan, days = null) {
   const userId = ctx.from.id;
   if (bansDb.isBanned(userId)) {
     return ctx.reply(t(userId, 'banned'), Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]));
@@ -119,13 +130,16 @@ async function showConfirm(ctx, plan) {
     return ctx.reply(t(userId, 'trial_used'), Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]));
   }
 
+  const chosen = plan.perDay ? parseDays(days) : null;
+  if (plan.perDay && !chosen) return askDays(ctx, plan);
+
   const couponCode = getCoupon(userId, plan.id);
-  let q = quote(plan, userId, couponCode);
+  let q = quote(plan, userId, couponCode, chosen);
   let notice = '';
   if (couponCode && q.couponError) {
     clearCoupon(userId, plan.id);
     notice = t(userId, `coupon_${q.couponError}`) + '\n\n';
-    q = quote(plan, userId, null);
+    q = quote(plan, userId, null, chosen);
   }
   const balance = walletsDb.getBalance(userId);
 
@@ -150,14 +164,14 @@ async function showConfirm(ctx, plan) {
   return ctx.reply(
     notice + t(userId, 'confirm_title', {
       icon: planIcon(plan), title: escapeHtml(plan.title),
-      duration: durationLabel(userId, plan.durationDays), lines,
+      duration: durationLabel(userId, q.days), lines,
       final: fmtNum(q.final), balance: fmtNum(balance), after: fmtNum(balance - q.final),
       note: t(userId, extending ? 'confirm_note_extend' : 'confirm_note_new')
     }),
     {
       parse_mode: 'HTML',
       ...Markup.inlineKeyboard([
-        [btnSuccess(t(userId, 'confirm'), `plan_buy_${plan.id}`), btnDanger(t(userId, 'cancel'), `plan_view_${plan.id}`)]
+        [btnSuccess(t(userId, 'confirm'), `plan_buy_${plan.id}${plan.perDay ? `_d${chosen}` : ''}`), btnDanger(t(userId, 'cancel'), `plan_view_${plan.id}`)]
       ])
     }
   );
@@ -172,7 +186,7 @@ async function showConfirm(ctx, plan) {
 // and the error is thrown so the caller can refund exactly once.
 // The price is spread over the bundle's links so a per-link refund (link
 // misuse) can never pay back more than one channel's share.
-async function fulfillPlanPurchase(telegram, plan, userId, pricePaid, purchaseTxnId = null) {
+async function fulfillPlanPurchase(telegram, plan, userId, pricePaid, purchaseTxnId = null, days = plan.durationDays) {
   const channels = plan.channelIds.map(id => channelsDb.getById(id)).filter(Boolean);
   const linkPrice = channels.length ? Math.round((pricePaid / channels.length) * 100) / 100 : 0;
   const created = [];
@@ -189,10 +203,10 @@ async function fulfillPlanPurchase(telegram, plan, userId, pricePaid, purchaseTx
       inviteLink: c.invite.invite_link, title: c.channel.title
     }));
     let subs = [];
-    if (entries.length && plan.durationDays > 0) {
+    if (entries.length && days > 0) {
       subs = subscriptionsDb.startGroup(
         entries.map(e => ({ channelId: e.channelId, chatId: e.chatId, linkId: e.linkId })),
-        userId, plan.durationDays, plan.id, { purchaseTxnId, pricePaid }
+        userId, days, plan.id, { purchaseTxnId, pricePaid }
       );
     }
     // Paying again always clears any earlier expiry block - only once everything succeeded.
@@ -207,13 +221,16 @@ async function fulfillPlanPurchase(telegram, plan, userId, pricePaid, purchaseTx
   }
 }
 
-async function doPurchase(ctx, plan) {
+async function doPurchase(ctx, plan, days = null) {
   const userId = ctx.from.id;
   const back = Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]);
 
   if (bansDb.isBanned(userId)) return ctx.reply(t(userId, 'banned'), back);
   if (!plan || !plan.active) return ctx.reply(t(userId, 'plan_unavailable'), back);
   if (plan.oncePerUser && usersDb.hasUsedTrial(userId, plan.id)) return ctx.reply(t(userId, 'trial_used'), back);
+
+  const chosen = plan.perDay ? parseDays(days) : null;
+  if (plan.perDay && !chosen) return askDays(ctx, plan);
 
   const repeatKey = `${userId}:${plan.id}`;
   if (recentBuys.has(repeatKey)) {
@@ -223,12 +240,12 @@ async function doPurchase(ctx, plan) {
   }
 
   const couponCode = getCoupon(userId, plan.id);
-  const q = quote(plan, userId, couponCode);
+  const q = quote(plan, userId, couponCode, chosen);
   if (couponCode && q.couponError) {
     // Coupon went bad between confirm and buy: show the corrected price
     // instead of silently charging a different amount.
     clearCoupon(userId, plan.id);
-    return showConfirm(ctx, plan);
+    return showConfirm(ctx, plan, chosen);
   }
 
   const extendGroup = subscriptionsDb.findActiveGroupByPlan(userId, plan.id);
@@ -236,10 +253,10 @@ async function doPurchase(ctx, plan) {
   // ONE atomic check+debit. A double tap, or two devices, can never spend
   // the same balance twice.
   const debited = walletsDb.tryDebit(userId, q.final, extendGroup ? 'plan_renew' : 'plan_purchase', {
-    planId: plan.id, planTitle: plan.title, channelIds: plan.channelIds.slice(),
+    planId: plan.id, planTitle: plan.title, channelIds: plan.channelIds.slice(), days: q.days,
     couponCode: q.coupon ? q.coupon.code : undefined
   });
-  if (!debited) return showConfirm(ctx, plan); // shows the "insufficient" screen
+  if (!debited) return showConfirm(ctx, plan, chosen); // shows the "insufficient" screen
   const txn = debited.transactions[debited.transactions.length - 1];
   recentBuys.mark(repeatKey);
 
@@ -255,7 +272,7 @@ async function doPurchase(ctx, plan) {
 
   // ----- Extend an existing active subscription -----
   if (extendGroup) {
-    const touched = subscriptionsDb.renewGroup(extendGroup.groupId, plan.durationDays);
+    const touched = subscriptionsDb.renewGroup(extendGroup.groupId, q.days);
     finishBookkeeping();
     const newExpiry = touched[0] ? touched[0].expiresAt : new Date();
     return ctx.reply(
@@ -272,7 +289,7 @@ async function doPurchase(ctx, plan) {
   // ----- Fresh purchase: create links -----
   let result;
   try {
-    result = await fulfillPlanPurchase(ctx.telegram, plan, userId, q.final, txn.id);
+    result = await fulfillPlanPurchase(ctx.telegram, plan, userId, q.final, txn.id, q.days);
     if (result.entries.length === 0) throw new Error('no channels available');
   } catch (err) {
     console.error('[subscribe] purchase failed:', err.message);
@@ -477,16 +494,34 @@ function register(bot) {
   });
 
   // ---------- Purchase ----------
+  bot.action(/^plan_days_(\S+)$/, async ctx => {
+    const plan = plansDb.getById(ctx.match[1]);
+    if (!plan || !plan.active || !plan.perDay) return showConfirm(ctx, plan);
+    await askDays(ctx, plan);
+  });
+
+  bot.on('text', async (ctx, next) => {
+    const state = getState(ctx.from.id);
+    if (!state || state.step !== 'awaiting_days') return next();
+    const userId = ctx.from.id;
+    const plan = plansDb.getById(state.data.planId);
+    if (!plan) { clearState(userId); return ctx.reply(t(userId, 'plan_unavailable')); }
+    const days = parseDays(ctx.message.text);
+    if (!days) return ctx.reply(t(userId, 'days_invalid', { min: MIN_DAYS, max: MAX_DAYS }));
+    clearState(userId);
+    return showConfirm(ctx, plan, days);
+  });
+
   bot.action(/^plan_confirm_(\S+)$/, async ctx => {
     await showConfirm(ctx, plansDb.getById(ctx.match[1]));
   });
 
-  bot.action(/^plan_buy_(\S+)$/, async ctx => {
+  bot.action(/^plan_buy_(\S+?)(?:_d(\d{1,3}))?$/, async ctx => {
     const plan = plansDb.getById(ctx.match[1]);
     // Show instant feedback: fulfilment talks to Telegram and can be slow.
     try { await ctx.editMessageText(t(ctx.from.id, 'processing')); } catch (e) { /* message may not be editable */ }
     try {
-      await doPurchase(ctx, plan);
+      await doPurchase(ctx, plan, ctx.match[2]);
     } catch (err) {
       console.error('[subscribe] unexpected purchase error:', err);
       await ctx.reply(
@@ -509,7 +544,7 @@ function register(bot) {
     const members = subscriptionsDb.listByGroup(ctx.match[1]).filter(s => String(s.userId) === String(userId));
     if (members.length === 0) return showSubs(ctx);
     const plan = members[0].planId ? plansDb.getById(members[0].planId) : null;
-    if (plan) return showConfirm(ctx, plan);
+    if (plan) return showConfirm(ctx, plan, members[0].periodDays); // same length as last time; they can change it on the plan screen
     // Old per-channel unlock (no plan record): send them to that channel.
     await ctx.reply(
       t(userId, 'plan_unavailable'),
