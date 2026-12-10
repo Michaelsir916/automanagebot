@@ -44,6 +44,7 @@ function start(channelId, userId, chatId, linkId, durationDays, opts = {}) {
     purchaseTxnId: opts.purchaseTxnId || null,
     pricePaid: opts.pricePaid === undefined ? null : opts.pricePaid,
     startedAt: now.toISOString(),
+    periodDays: durationDays, // what the member bought; auto-renew and reminders use it
     expiresAt: new Date(now.getTime() + durationDays * DAY_MS).toISOString(),
     status: 'active'
   };
@@ -127,6 +128,7 @@ function renewGroup(groupId, durationDays) {
   return updateGroup(groupId, true, s => {
     const base = new Date(s.expiresAt) > now ? new Date(s.expiresAt) : now;
     s.expiresAt = new Date(base.getTime() + durationDays * DAY_MS).toISOString();
+    s.periodDays = durationDays;
     s.flags = {}; // new period -> reminders may fire again
   });
 }
@@ -145,7 +147,7 @@ function listGroupsDueForRenewal(windowMs, now = new Date()) {
   const seen = new Map();
   rows.forEach(s => {
     if (!seen.has(s.groupId)) {
-      seen.set(s.groupId, { groupId: s.groupId, planId: s.planId, userId: s.userId, expiresAt: s.expiresAt });
+      seen.set(s.groupId, { groupId: s.groupId, planId: s.planId, userId: s.userId, expiresAt: s.expiresAt, periodDays: s.periodDays });
     }
   });
   return Array.from(seen.values());
@@ -158,7 +160,7 @@ function toGroups(subs) {
     if (!seen.has(s.groupId)) {
       seen.set(s.groupId, {
         groupId: s.groupId, planId: s.planId, userId: s.userId,
-        status: s.status, autoRenew: !!s.autoRenew, expiresAt: s.expiresAt,
+        status: s.status, autoRenew: !!s.autoRenew, expiresAt: s.expiresAt, periodDays: s.periodDays,
         flags: s.flags || {}, channelIds: [s.channelId]
       });
     } else {
