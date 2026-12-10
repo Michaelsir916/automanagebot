@@ -58,21 +58,25 @@ function register(bot) {
     await ctx.reply(
       `📢 <b>${escapeHtml(channel.title)}</b>\n` +
       `Chat ID: ${channel.chatId}\n` +
-      `Price: ${channel.price}⭐\n` +
+      (channel.perDay
+        ? `Price: ${channel.price}⭐ per day (members choose the days)\n`
+        : `Price: ${channel.price}⭐\n`) +
       `Test price (admins): ${channel.testPrice}⭐\n` +
-      `Subscription length: ${channel.durationDays ? `${channel.durationDays} day(s)` : 'Lifetime (no expiry)'}\n` +
+      (channel.perDay ? '' : `Subscription length: ${channel.durationDays ? `${channel.durationDays} day(s)` : 'Lifetime (no expiry)'}\n`) +
       `Status: ${channel.active ? 'Active 🟢' : 'Inactive 🔴'}`,
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
           [btnPrimary('🔍 Check bot permissions', `admin_ch_check_${channel.id}`)],
-          [btnPrimary('✏️ Edit Price', `admin_ch_price_${channel.id}`)],
+          [btnPrimary(channel.perDay ? '✏️ Edit Price per Day' : '✏️ Edit Price', `admin_ch_price_${channel.id}`)],
           [btnPrimary('🧪 Edit Test Price', `admin_ch_testprice_${channel.id}`)],
-          [btnPrimary('📅 Edit Duration', `admin_ch_duration_${channel.id}`)],
+          channel.perDay
+            ? []
+            : [btnPrimary('📅 Edit Duration', `admin_ch_duration_${channel.id}`), btnPrimary('🔄 Switch to per-day', `admin_ch_perday_${channel.id}`)],
           [channel.active ? btnDanger('⏸ Deactivate', `admin_ch_toggle_${channel.id}`) : btnSuccess('▶️ Activate', `admin_ch_toggle_${channel.id}`)],
           [btnDanger('🗑 Delete', `admin_ch_delete_${channel.id}`)],
           [Markup.button.callback('⬅️ Back', 'admin_channels')]
-        ])
+        ].filter(row => row.length))
       }
     );
   });
@@ -94,6 +98,13 @@ function register(bot) {
     if (!requirePerm(ctx, 'manage_channels')) return;
     setState(ctx.from.id, 'admin_edit_price', { channelId: ctx.match[1] });
     await ctx.reply('Send the new price in Stars ⭐ (whole number):');
+  });
+
+  bot.action(/^admin_ch_perday_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx, 'manage_channels')) return;
+    setState(ctx.from.id, 'admin_edit_price', { channelId: ctx.match[1], makePerDay: true });
+    await ctx.reply('Send the price PER DAY in Stars ⭐ (whole number). Members will then choose how many days they want.');
   });
 
   bot.action(/^admin_ch_testprice_(\S+)$/, async ctx => {
@@ -179,51 +190,45 @@ function register(bot) {
       title = title.replace(/[<>&]/g, '').slice(0, 64);
       if (!title) return ctx.reply('Please send a non-empty title.');
       setState(ctx.from.id, 'admin_add_channel_price', { ...state.data, title });
-      return ctx.reply('Send the price in Stars ⭐ (whole number):');
+      return ctx.reply('Send the price PER DAY in Stars ⭐ (whole number). Members choose how many days they want, so you never set a length.');
     }
 
     if (state.step === 'admin_add_channel_price') {
       const price = parseInt(ctx.message.text.trim(), 10);
       if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price. Send a whole number ⭐.');
       setState(ctx.from.id, 'admin_add_channel_testprice', { ...state.data, price });
-      return ctx.reply('Send the TEST price in Stars ⭐ for admins (e.g. 1):');
+      return ctx.reply('Send the TEST price in Stars ⭐ for admins (a flat price for any number of days, e.g. 1):');
     }
 
     if (state.step === 'admin_add_channel_testprice') {
       const testPrice = parseInt(ctx.message.text.trim(), 10);
-      if (!Number.isInteger(testPrice) || testPrice < 0) return ctx.reply('Invalid test price. Please try again.');
-      setState(ctx.from.id, 'admin_add_channel_duration', { ...state.data, testPrice });
-      return ctx.reply(
-        'Send the subscription length in days (e.g. 30).\n' +
-        'Send 0 for lifetime access with no auto-kick.'
-      );
-    }
-
-    if (state.step === 'admin_add_channel_duration') {
-      const durationDays = parseFloat(ctx.message.text.trim());
       clearState(ctx.from.id);
-      if (Number.isNaN(durationDays) || durationDays < 0) return ctx.reply('Invalid duration. Please start over from Manage Channels.');
+      if (!Number.isInteger(testPrice) || testPrice < 0) return ctx.reply('Invalid test price. Please start over from Manage Channels.');
       const channel = channelsDb.add({
         id: genId('ch'),
         chatId: state.data.chatId,
         title: state.data.title,
         price: state.data.price,
-        testPrice: state.data.testPrice,
-        durationDays,
+        perDay: true,
+        testPrice,
         welcomeMessage: '',
         active: true,
         createdAt: new Date().toISOString(),
         createdBy: ctx.from.id
       });
-      auditDb.add(ctx.from.id, 'channel', `added ${channel.title} (${channel.chatId}) ${channel.price}⭐`);
-      const durationLabel = durationDays > 0 ? `${durationDays} day(s)` : 'lifetime';
-      return ctx.reply(`✅ Channel added: ${channel.title} (${channel.price}⭐ / test ${channel.testPrice}⭐ / ${durationLabel})`);
+      auditDb.add(ctx.from.id, 'channel', `added ${channel.title} (${channel.chatId}) ${channel.price}⭐/day`);
+      return ctx.reply(`✅ Channel added: ${channel.title} (${channel.price}⭐ per day / test ${channel.testPrice}⭐). Members choose the number of days.`);
     }
 
     if (state.step === 'admin_edit_price') {
       const price = parseInt(ctx.message.text.trim(), 10);
       clearState(ctx.from.id);
       if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price.');
+      if (state.data.makePerDay) {
+        channelsDb.update(state.data.channelId, { price, perDay: true, durationDays: null });
+        auditDb.add(ctx.from.id, 'channel', `${state.data.channelId} switched to ${price}⭐ per day`);
+        return ctx.reply(`✅ Now priced at ${price}⭐ per day. Members choose the days. Existing subscribers are not affected.`);
+      }
       channelsDb.update(state.data.channelId, { price });
       auditDb.add(ctx.from.id, 'channel', `${state.data.channelId} price = ${price}`);
       return ctx.reply(`✅ Price updated to ${price}⭐.`);

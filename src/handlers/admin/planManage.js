@@ -24,7 +24,7 @@ function durationLabel(days) {
 function planSummaryLine(plan) {
   const icon = plan.type === 'bundle' ? '📦' : '🎟';
   const status = plan.active ? '🟢' : '🔴';
-  return `${status} ${icon} ${plan.title} — ${plan.price}⭐ / ${durationLabel(plan.durationDays)}`;
+  return `${status} ${icon} ${plan.title} — ${plan.perDay ? `${plan.price}⭐ per day` : `${plan.price}⭐ / ${durationLabel(plan.durationDays)}`}`;
 }
 
 async function renderPlanList(ctx) {
@@ -103,8 +103,8 @@ function register(bot) {
     const state = getState(ctx.from.id);
     if (!state || state.step !== 'admin_plan_bundle_select') return;
     if (state.data.selected.length < 2) return ctx.reply('Select at least 2 channels first.');
-    setState(ctx.from.id, 'admin_plan_bundle_duration', { title: state.data.title, channelIds: state.data.selected });
-    await ctx.reply('Send the access length in days for this bundle (e.g. 7). All channels expire together on this date.');
+    setState(ctx.from.id, 'admin_plan_bundle_price', { title: state.data.title, channelIds: state.data.selected });
+    await ctx.reply('Send the bundle price PER DAY in Stars ⭐ (whole number). Members choose how many days they want; all channels expire together.');
   });
 
   // ---------- View / edit / delete ----------
@@ -116,23 +116,32 @@ function register(bot) {
     await ctx.reply(
       `${plan.type === 'bundle' ? '📦' : '🎟'} <b>${plan.title}</b>\n\n` +
       `Channels: ${channelTitles(plan.channelIds)}\n` +
-      `Price: ${plan.price}⭐\n` +
+      (plan.perDay ? `Price: ${plan.price}⭐ per day (members choose the days)\n` : `Price: ${plan.price}⭐\n`) +
       `Test price (admins): ${plan.testPrice}⭐\n` +
-      `Duration: ${durationLabel(plan.durationDays)}\n` +
+      (plan.perDay ? '' : `Duration: ${durationLabel(plan.durationDays)}\n`) +
       `Status: ${plan.active ? 'Active 🟢' : 'Inactive 🔴'}`,
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
           [btnPrimary('✏️ Edit Title', `admin_plan_edit_title_${plan.id}`)],
-          [btnPrimary('📅 Edit Duration', `admin_plan_edit_duration_${plan.id}`)],
-          [btnPrimary('💰 Edit Price', `admin_plan_edit_price_${plan.id}`)],
+          plan.perDay
+            ? [btnPrimary('💰 Edit Price per Day', `admin_plan_edit_price_${plan.id}`)]
+            : [btnPrimary('📅 Edit Duration', `admin_plan_edit_duration_${plan.id}`), btnPrimary('💰 Edit Price', `admin_plan_edit_price_${plan.id}`)],
+          plan.perDay ? [] : [btnPrimary('🔄 Switch to per-day', `admin_plan_perday_${plan.id}`)],
           [btnPrimary('🧪 Edit Test Price', `admin_plan_edit_testprice_${plan.id}`)],
           [plan.active ? btnDanger('⏸ Deactivate', `admin_plan_toggle_${plan.id}`) : btnSuccess('▶️ Activate', `admin_plan_toggle_${plan.id}`)],
           [btnDanger('🗑 Delete', `admin_plan_delete_${plan.id}`)],
           [Markup.button.callback('⬅️ Back', 'admin_plans')]
-        ])
+        ].filter(row => row.length))
       }
     );
+  });
+
+  bot.action(/admin_plan_perday_(\S+)/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    setState(ctx.from.id, 'admin_plan_edit_price', { planId: ctx.match[1], makePerDay: true });
+    await ctx.reply('Send the price PER DAY in Stars ⭐ (whole number). Members will then choose how many days they want.');
   });
 
   bot.action(/admin_plan_edit_title_(\S+)/, async ctx => {
@@ -151,7 +160,8 @@ function register(bot) {
     await ctx.answerCbQuery();
     if (!requirePerm(ctx)) return;
     setState(ctx.from.id, 'admin_plan_edit_price', { planId: ctx.match[1] });
-    await ctx.reply('Send the new price in Stars ⭐:');
+    const plan = plansDb.getById(ctx.match[1]);
+    await ctx.reply(plan && plan.perDay ? 'Send the new price PER DAY in Stars ⭐:' : 'Send the new price in Stars ⭐:');
   });
   bot.action(/admin_plan_edit_testprice_(\S+)/, async ctx => {
     await ctx.answerCbQuery();
@@ -199,22 +209,15 @@ function register(bot) {
 
     if (state.step === 'admin_plan_single_title') {
       const title = ctx.message.text.trim();
-      setState(ctx.from.id, 'admin_plan_single_duration', { ...state.data, title });
-      return ctx.reply('Send the access length in days (e.g. 7). Send 0 for lifetime access.');
-    }
-
-    if (state.step === 'admin_plan_single_duration') {
-      const durationDays = parseFloat(ctx.message.text.trim());
-      if (Number.isNaN(durationDays) || durationDays < 0) return ctx.reply('Invalid duration. Try again.');
-      setState(ctx.from.id, 'admin_plan_single_price', { ...state.data, durationDays });
-      return ctx.reply('Send the price in Stars ⭐ (whole number):');
+      setState(ctx.from.id, 'admin_plan_single_price', { ...state.data, title });
+      return ctx.reply('Send the price PER DAY in Stars ⭐ (whole number). Members choose how many days they want.');
     }
 
     if (state.step === 'admin_plan_single_price') {
       const price = parseInt(ctx.message.text.trim(), 10);
       if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price. Send a whole number ⭐.');
       setState(ctx.from.id, 'admin_plan_single_testprice', { ...state.data, price });
-      return ctx.reply('Send the TEST price in Stars ⭐ for admins (e.g. 1):');
+      return ctx.reply('Send the TEST price in Stars ⭐ for admins (a flat price for any number of days, e.g. 1):');
     }
 
     if (state.step === 'admin_plan_single_testprice') {
@@ -226,7 +229,7 @@ function register(bot) {
         type: 'single',
         title: state.data.title,
         channelIds: [state.data.channelId],
-        durationDays: state.data.durationDays,
+        perDay: true,
         price: state.data.price,
         testPrice,
         active: true,
@@ -243,18 +246,11 @@ function register(bot) {
       return ctx.reply('Select the channels for this bundle, then tap Done:', bundleSelectKeyboard([]));
     }
 
-    if (state.step === 'admin_plan_bundle_duration') {
-      const durationDays = parseFloat(ctx.message.text.trim());
-      if (Number.isNaN(durationDays) || durationDays < 0) return ctx.reply('Invalid duration. Try again.');
-      setState(ctx.from.id, 'admin_plan_bundle_price', { ...state.data, durationDays });
-      return ctx.reply('Send the bundle price in Stars ⭐ (whole number):');
-    }
-
     if (state.step === 'admin_plan_bundle_price') {
       const price = parseInt(ctx.message.text.trim(), 10);
       if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price. Send a whole number ⭐.');
       setState(ctx.from.id, 'admin_plan_bundle_testprice', { ...state.data, price });
-      return ctx.reply('Send the TEST price in Stars ⭐ for admins (e.g. 1):');
+      return ctx.reply('Send the TEST price in Stars ⭐ for admins (a flat price for any number of days, e.g. 1):');
     }
 
     if (state.step === 'admin_plan_bundle_testprice') {
@@ -266,7 +262,7 @@ function register(bot) {
         type: 'bundle',
         title: state.data.title,
         channelIds: state.data.channelIds,
-        durationDays: state.data.durationDays,
+        perDay: true,
         price: state.data.price,
         testPrice,
         active: true,
@@ -298,6 +294,11 @@ function register(bot) {
       const price = parseInt(ctx.message.text.trim(), 10);
       clearState(ctx.from.id);
       if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price.');
+      if (state.data.makePerDay) {
+        plansDb.update(state.data.planId, { price, perDay: true, durationDays: null });
+        auditDb.add(ctx.from.id, 'plan', `${state.data.planId} switched to ${price}⭐ per day`);
+        return ctx.reply(`✅ Now priced at ${price}⭐ per day. Members choose the days. Existing subscribers are not affected.`);
+      }
       plansDb.update(state.data.planId, { price });
       auditDb.add(ctx.from.id, 'plan', `${state.data.planId} price = ${price}`);
       return ctx.reply(`✅ Price updated to ${price}⭐.`);
