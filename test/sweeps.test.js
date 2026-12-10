@@ -18,17 +18,27 @@ const give = (userId, channelId, days) =>
   subsDb.startGroup([{ channelId, chatId: 1, linkId: 'l' }], String(userId), days, null)[0];
 
 test('reminders: only subscriptions inside the window get one message, once', async () => {
-  give(1, 'c1', 2);     // inside the 3-day window -> reminded
-  give(2, 'c2', 10);    // far from expiry -> not reminded
-  const gone = give(3, 'c3', 2);
+  give(1, 'c1', 10);    // 10-day purchase, checked 8 days in -> 2 days left -> reminded
+  give(2, 'c2', 30);    // far from expiry -> not reminded
+  give(3, 'c3', 10);
   subsDb.markExpired('c3', '3'); // no longer active -> not reminded
-  assert.ok(gone);
 
+  const later = new Date(Date.now() + 8 * 864e5);
   const tg = fakeTelegram();
-  await sweepReminders(tg);
+  await sweepReminders(tg, later);
   assert.deepStrictEqual(tg.sent, ['1']);
-  await sweepReminders(tg);
+  await sweepReminders(tg, later);
   assert.deepStrictEqual(tg.sent, ['1'], 'the same period is never reminded twice');
+});
+
+test('reminders: short purchases never get a "3 days left" message right after buying', async () => {
+  give(4, 'c4', 2);   // 2 days: the 3-day tier does not apply, the 1-day tier does
+  give(5, 'c5', 1);   // 1 day: no reminder at all
+  const tg = fakeTelegram();
+  await sweepReminders(tg, new Date());
+  assert.deepStrictEqual(tg.sent, [], 'nothing right after purchase');
+  await sweepReminders(tg, new Date(Date.now() + 1.5 * 864e5));
+  assert.deepStrictEqual(tg.sent, ['4'], 'only the 2-day purchase, one day before it ends');
 });
 
 test('win-back: only recently expired users without a live subscription', async () => {
