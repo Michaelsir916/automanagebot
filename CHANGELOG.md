@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.3.0
+* **Members choose the number of days.** New channels, single plans and bundles are priced per day: the admin sets one price per day (no length), the member taps "Choose days", types a number from 1 to 365, sees the total and confirms. Coupons, renewal discount, admin test price (flat), auto-renew (same days as bought) and the extend-on-repeat-purchase behaviour all work with it.
+* Plans and channels created by older versions keep their fixed length and price (and trial plans stay fixed). Each one has a "Switch to per-day" button in the admin panel.
+* Expiry reminders respect short purchases: a "3 days left" reminder is only sent when the purchase was longer than 3 days (a 1-day purchase gets none).
 * Users, wallets, payments, subscriptions, invite links, jobs, refunds, coupons, tickets, UPI payments, removed members and membership events now live in SQLite (`data/bot.db`, built-in `node:sqlite`, no new dependency). Indexed lookups replace full-file reads and rewrites; each wallet change is one transaction.
 * First start imports the old JSON files of that data once and renames them to `*.migrated`.
 * Backups keep the same format (old backups restore fine); restore of these four datasets is one transaction.

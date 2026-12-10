@@ -1,0 +1,5 @@
+Extract this zip over your project folder (files keep their paths, existing files are replaced).
+
+Also: delete the old ".env" from the repository if you committed it (.env.example replaces it).
+Your real .env on the server is untouched - keep it.
+Requires Node.js >= 22.5. Back up data/ before the first start.
