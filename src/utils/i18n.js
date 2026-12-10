@@ -132,6 +132,20 @@ const S = {
       '{priceBlock}\n' +
       '💰 Your balance: <b>{balance} ⭐</b>',
     price_plain: '💵 Price: <b>{price} ⭐</b>',
+    price_per_day: '💵 Price: <b>{price} ⭐</b> per day',
+    per_day_suffix: ' per day',
+    duration_choose: 'you choose ({min}–{max} days)',
+    btn_choose_days: '📅 Choose days',
+    btn_extend_days: '🔁 Extend — choose days',
+    ask_days: '📅 <b>How many days do you want?</b>\n\nSend a whole number from {min} to {max}.\n💵 {price} ⭐ per day',
+    days_invalid: '❌ Please send a whole number from {min} to {max}.',
+    unlock_confirm:
+      '🧾 <b>Confirm purchase</b>\n\n' +
+      '📢 {title}\n' +
+      '⏱ {days} day(s)\n' +
+      '💵 Amount: <b>{price} ⭐</b>\n' +
+      '💰 Current balance: {balance} ⭐\n' +
+      '➡️ After purchase: <b>{after} ⭐</b>',
     price_discount:
       '💵 Price: <s>{base} ⭐</s>\n' +
       '{lines}' +
@@ -178,10 +192,11 @@ const S = {
     no_channels: 'No channels available right now. Please check back later.',
     channel_card:
       '📢 <b>{title}</b>\n\n{desc}' +
-      '💵 Price: <b>{price} ⭐</b>\n{duration}' +
+      '💵 Price: <b>{price} ⭐</b>{unit}\n{duration}' +
       '💰 Balance: <b>{balance} ⭐</b>\n\n' +
       'Unlocking gives you a personal join link that works only for you.',
     channel_duration: '⏱ Duration: <b>{days} day(s)</b>\n',
+    channel_choose_days: '⏱ You choose the days ({min}–{max})\n',
     channel_unavailable: 'This channel is no longer available.',
     btn_unlock_channel: '🔓 Unlock Access',
     channel_unlocked:
