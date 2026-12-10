@@ -44,7 +44,10 @@ async function sweepReminders(telegram, now = new Date()) {
     const left = new Date(g.expiresAt) - now;
     if (left <= 0) continue;
 
-    const due = days.find(d => left <= d * DAY);
+    // A reminder "N days before" only makes sense for a period longer than N days
+    // (a 2-day purchase should not be told "3 days left" the moment it starts).
+    const period = g.periodDays || Math.round((new Date(g.expiresAt) - now) / DAY);
+    const due = days.find(d => left <= d * DAY && period > d);
     if (!due || g.flags[`remind_${due}`]) continue;
 
     // Flag FIRST (also all larger windows), so a crash can never double-send.
@@ -54,7 +57,7 @@ async function sweepReminders(telegram, now = new Date()) {
     let discount = '';
     let warn = '';
     if (plan) {
-      const q = quote(plan, g.userId);
+      const q = quote(plan, g.userId, null, g.periodDays);
       if (q.isRenewal && q.renewPct > 0) discount = t(g.userId, 'remind_discount', { pct: q.renewPct });
       const balance = walletsDb.getBalance(g.userId);
       if (g.autoRenew && balance < q.final) {

@@ -18,12 +18,12 @@ const { escapeHtml, fmtDay } = require('../utils/format');
 // the plan's price when a subscription is about to expire. This is
 // consistent with how every other purchase in this bot works, and it's the
 // only way a *bot-initiated* recurring charge is actually possible.
-async function processDueRenewals(telegram) {
+async function processDueRenewals(telegram, now = new Date()) {
   const intervalMs = Math.max(1, config.AUTO_RENEW_CHECK_INTERVAL_MINUTES) * 60 * 1000;
-  const due = subscriptionsDb.listGroupsDueForRenewal(intervalMs, new Date());
+  const due = subscriptionsDb.listGroupsDueForRenewal(intervalMs, now);
   if (due.length === 0) return;
 
-  for (const { groupId, planId, userId } of due) {
+  for (const { groupId, planId, userId, periodDays } of due) {
     const plan = planId ? plansDb.getById(planId) : null;
 
     // Auto-renew was on but we don't know what plan/price to re-charge
@@ -34,7 +34,14 @@ async function processDueRenewals(telegram) {
       continue;
     }
 
-    const price = renewalPrice(plan, userId); // same price rules as the plan screen (renewal discount, admin test price)
+    // Per-day plans renew for the same number of days the member bought.
+    const days = plan.perDay ? periodDays : plan.durationDays;
+    if (!(days > 0)) {
+      subscriptionsDb.setGroupAutoRenew(groupId, false);
+      continue;
+    }
+
+    const price = renewalPrice(plan, userId, days); // same price rules as the plan screen (renewal discount, admin test price)
     const balance = walletsDb.getBalance(userId);
 
     if (balance < price) {
@@ -51,8 +58,8 @@ async function processDueRenewals(telegram) {
       continue;
     }
 
-    walletsDb.addTransaction(userId, -price, 'plan_auto_renew', { planId: plan.id, planTitle: plan.title, channelIds: plan.channelIds.slice() });
-    const renewed = subscriptionsDb.renewGroup(groupId, plan.durationDays);
+    walletsDb.addTransaction(userId, -price, 'plan_auto_renew', { planId: plan.id, planTitle: plan.title, channelIds: plan.channelIds.slice(), days });
+    const renewed = subscriptionsDb.renewGroup(groupId, days);
 
     try {
       await telegram.sendMessage(
