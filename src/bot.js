@@ -9,12 +9,17 @@ const { t } = require('./utils/i18n');
 const { createUpdateDedup } = require('./utils/updateDedup');
 const { rateLimit } = require('./utils/rateLimit');
 const { reconcilePayments } = require('./services/payments');
+const channelsDb = require('./db/channels');
+const plansDb = require('./db/plans');
 const { makeAgent, patchTelegramRetry, resilience, isTransient, errText, sleep } = require('./utils/resilience');
 
 // Slow-network settings:
 //  - keep-alive IPv4 agent (no slow IPv6 fallback)
 //  - handlerTimeout 5 min (Telegraf's default 90 s kills slow-but-working handlers)
 //  - every Telegram API call retries on timeouts / resets / flood-wait
+// Every channel is sold through one single-channel plan (older channels get theirs now).
+channelsDb.list().forEach(c => plansDb.ensureSinglePlan(c));
+
 const bot = new Telegraf(config.BOT_TOKEN, {
   handlerTimeout: 5 * 60 * 1000,
   telegram: { agent: makeAgent() }
@@ -60,7 +65,6 @@ require('./handlers/relayChat').register(bot);
 require('./handlers/start').register(bot);
 require('./handlers/account').register(bot);
 require('./handlers/help').register(bot);
-require('./handlers/channels').register(bot);
 require('./handlers/subscribe').register(bot);
 require('./handlers/wallet').register(bot);
 require('./handlers/upi').register(bot);
