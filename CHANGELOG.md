@@ -2,6 +2,8 @@
 
 ## 1.3.0
 * **Members choose the number of days.** New channels, single plans and bundles are priced per day: the admin sets one price per day (no length), the member taps "Choose days", types a number from 1 to 365, sees the total and confirms. Coupons, renewal discount, admin test price (flat), auto-renew (same days as bought) and the extend-on-repeat-purchase behaviour all work with it.
+* **One place to buy.** The separate "Channels" menu is gone: Plans shows channels and bundles in a single list (buttons from older messages still work). Every channel is sold through its own plan that is created when the channel is added, so coupons, renewal discount, extend-on-repeat and auto-renew work for every channel. The admin prices a channel once (Channels screen); "Plans" now only lists bundles and older custom plans, and the single-channel plan wizard is removed. `src/handlers/channels.js` was deleted.
+* On the "how many days" prompt, one tap gives 7 days.
 * Plans and channels created by older versions keep their fixed length and price (and trial plans stay fixed). Each one has a "Switch to per-day" button in the admin panel.
 * Expiry reminders respect short purchases: a "3 days left" reminder is only sent when the purchase was longer than 3 days (a 1-day purchase gets none).
 * Users, wallets, payments, subscriptions, invite links, jobs, refunds, coupons, tickets, UPI payments, removed members and membership events now live in SQLite (`data/bot.db`, built-in `node:sqlite`, no new dependency). Indexed lookups replace full-file reads and rewrites; each wallet change is one transaction.

@@ -309,9 +309,9 @@ Distributed under the **MIT License**. See `LICENSE` for more information.
 
 ## v1.1 additions
 
-**Pricing:** the admin sets one price per day for a channel, plan or bundle; members choose how many days they want (1–365) and see the total before confirming. Older fixed-length plans and free trial plans keep working.
+**Pricing:** the admin sets one price per day when adding a channel (and for each bundle); members pick a channel or bundle from one list, choose how many days they want (type a number 1–365, or tap the 7-day shortcut) and see the total before confirming. Older fixed-length plans and free trial plans keep working.
 
-**Menus:** 2-column user menu (Plans, Channels, Wallet, My Account, Help), expiry line on the home screen, Back/Home on every screen. Admin panel grouped into Payments and Members hubs with a live dashboard header.
+**Menus:** 2-column user menu (Plans, Wallet, My Account, Help), expiry line on the home screen, Back/Home on every screen. Admin panel grouped into Payments and Members hubs with a live dashboard header.
 
 **Money:** recharge bonus packages, referral rewards (paid on the referred user's first recharge), coupon codes, renewal discount, manual UPI payments with screenshot approval, receipts.
 
