@@ -1,6 +1,7 @@
 const path = require('path');
 const { DATA_DIR } = require('./dataDir');
 const { readJSON, writeJSON } = require('./atomicWrite');
+const { genId } = require('../utils/ids');
 
 const FILE = path.join(DATA_DIR, 'plans.json');
 
@@ -39,6 +40,33 @@ function listActiveTrials() {
   return listActive().filter(p => p.oncePerUser);
 }
 
+// The plan that sells this channel on its own (the one the admin priced
+// when adding the channel, or an older single plan).
+function getSingleForChannel(channelId) {
+  const singles = list().filter(p => p.type === 'single' && p.channelIds[0] === channelId);
+  return singles.find(p => p.auto) || singles[0] || null;
+}
+
+// Every channel is sold through a single-channel plan, so the admin only
+// prices the channel once. Channels from older versions carried their own
+// price/length: they get a matching plan the first time we see them.
+function ensureSinglePlan(channel) {
+  const existing = getSingleForChannel(channel.id);
+  if (existing || !(channel.price > 0)) return existing;
+  return add({
+    id: genId('plan'), type: 'single', auto: true, title: channel.title, channelIds: [channel.id],
+    price: channel.price, testPrice: channel.testPrice,
+    ...(channel.perDay ? { perDay: true } : { durationDays: channel.durationDays }),
+    active: channel.active !== false, createdAt: new Date().toISOString(), createdBy: channel.createdBy
+  });
+}
+
+function removeSinglesOf(channelId) {
+  const data = loadAll();
+  data.plans = data.plans.filter(p => !(p.type === 'single' && p.channelIds[0] === channelId));
+  saveAll(data);
+}
+
 function getById(id) {
   return list().find(p => p.id === id) || null;
 }
@@ -64,5 +92,5 @@ function remove(id) {
 
 module.exports = {
   list, listActive, listActiveByChannel, listActiveBundles, listActiveSingles, listActiveTrials,
-  getById, add, update, remove
+  getById, getSingleForChannel, ensureSinglePlan, removeSinglesOf, add, update, remove
 };
