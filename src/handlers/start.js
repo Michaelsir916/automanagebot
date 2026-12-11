@@ -11,9 +11,8 @@ const { escapeHtml, timeLeft } = require('../utils/format');
 
 function mainMenuKeyboard(userId) {
   const rows = [
-    [btnPrimary(t(userId, 'btn_plans'), 'menu_plans'), btnPrimary(t(userId, 'btn_channels'), 'menu_channels')],
-    [btnPrimary(t(userId, 'btn_wallet'), 'menu_wallet'), btnPrimary(t(userId, 'btn_account'), 'menu_account')],
-    [btnPrimary(t(userId, 'btn_help'), 'menu_help')]
+    [btnPrimary(t(userId, 'btn_plans'), 'menu_plans'), btnPrimary(t(userId, 'btn_wallet'), 'menu_wallet')],
+    [btnPrimary(t(userId, 'btn_account'), 'menu_account'), btnPrimary(t(userId, 'btn_help'), 'menu_help')]
   ];
   if (admins.isAdmin(userId)) {
     rows.push([btnPrimary(t(userId, 'btn_admin'), 'menu_admin')]);

@@ -19,6 +19,9 @@ const { quote, parseDays, MIN_DAYS, MAX_DAYS } = require('../services/pricing');
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
+// One-tap choice on the "how many days" prompt; anything else is typed.
+const QUICK_DAYS = 7;
+
 function durationLabel(userId, days) {
   if (!(days > 0)) return 'Lifetime ♾';
   return `${days} day(s)`;
@@ -36,7 +39,7 @@ function channelTitles(channelIds) {
 }
 
 function planIcon(plan) {
-  return plan.type === 'bundle' ? '📦' : '🎟';
+  return plan.type === 'bundle' ? '📦' : '📢';
 }
 
 // What the user would pay RIGHT NOW (renewal discount included).
@@ -112,7 +115,10 @@ async function askDays(ctx, plan) {
   setState(userId, 'awaiting_days', { planId: plan.id });
   return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(plan.price) }), {
     parse_mode: 'HTML',
-    ...Markup.inlineKeyboard([[btn(t(userId, 'cancel'), `plan_view_${plan.id}`)]])
+    ...Markup.inlineKeyboard([
+      [btn(t(userId, 'btn_quick_days', { days: QUICK_DAYS }), `plan_pick_${plan.id}_${QUICK_DAYS}`)],
+      [btn(t(userId, 'cancel'), `plan_view_${plan.id}`)]
+    ])
   });
 }
 
@@ -391,49 +397,25 @@ function listablePlans(filterFn) {
 }
 
 function register(bot) {
-  bot.action('menu_plans', async ctx => {
+  // One list for everything on sale: channels (single-channel plans) and bundles.
+  const showPlansMenu = async ctx => {
     const userId = ctx.from.id;
-    const rows = [
-      [btnPrimary(t(userId, 'btn_single_plans'), 'plans_by_channel'), btnPrimary(t(userId, 'btn_bundles'), 'plans_bundles')]
-    ];
+    const plans = listablePlans(p =>
+      p.type === 'bundle' || (channelsDb.getById(p.channelIds[0]) || {}).active);
+    const rows = plans.map(p => [btnPrimary(listLabel(userId, p), `plan_view_${p.id}`)]);
     if (plansDb.listActiveTrials().length) rows.push([btnSuccess(t(userId, 'btn_trial'), 'plans_trials')]);
     rows.push([btnPrimary(t(userId, 'btn_my_subs'), 'menu_subs')]);
     rows.push([btn(t(userId, 'home'), 'menu_main')]);
-    await ctx.reply(t(userId, 'plans_title'), { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
-  });
+    await ctx.reply(t(userId, plans.length ? 'plans_title' : 'no_plans'), { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
+  };
+  bot.action('menu_plans', showPlansMenu);
 
-  bot.action('plans_by_channel', async ctx => {
-    const userId = ctx.from.id;
-    const channels = channelsDb.listActive().filter(c => plansDb.listActiveByChannel(c.id).some(p => p.type === 'single' && !p.oncePerUser));
-    if (channels.length === 0) {
-      return ctx.reply(t(userId, 'no_single_plans'), Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]));
-    }
-    const rows = channels.map(c => [btnPrimary(c.title, `plans_ch_${c.id}`)]);
-    rows.push(navRow('menu_plans', t(userId, 'back'), t(userId, 'home')));
-    await ctx.reply(t(userId, 'choose_channel'), Markup.inlineKeyboard(rows));
-  });
-
-  bot.action(/^plans_ch_(\S+)$/, async ctx => {
-    const userId = ctx.from.id;
-    const channel = channelsDb.getById(ctx.match[1]);
-    const back = Markup.inlineKeyboard([navRow('plans_by_channel', t(userId, 'back'), t(userId, 'home'))]);
-    if (!channel) return ctx.reply(t(userId, 'channel_unavailable'), back);
-    const plans = plansDb.listActiveByChannel(channel.id).filter(p => p.type === 'single' && !p.oncePerUser);
-    if (plans.length === 0) return ctx.reply(t(userId, 'no_channel_plans'), back);
-    const rows = plans.map(p => [btnPrimary(listLabel(userId, p), `plan_view_${p.id}`)]);
-    rows.push(navRow('plans_by_channel', t(userId, 'back'), t(userId, 'home')));
-    await ctx.reply(t(userId, 'channel_plans_title', { title: escapeHtml(channel.title) }), { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
-  });
-
-  bot.action('plans_bundles', async ctx => {
-    const userId = ctx.from.id;
-    const bundles = listablePlans(p => p.type === 'bundle');
-    if (bundles.length === 0) {
-      return ctx.reply(t(userId, 'no_bundles'), Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]));
-    }
-    const rows = bundles.map(p => [btnPrimary(listLabel(userId, p), `plan_view_${p.id}`)]);
-    rows.push(navRow('menu_plans', t(userId, 'back'), t(userId, 'home')));
-    await ctx.reply(t(userId, 'bundles_title'), Markup.inlineKeyboard(rows));
+  // Buttons from older versions of the bot (old chat messages) land on the same list or card.
+  bot.action(/^(?:plans_by_channel|plans_bundles|plans_ch_\S+|menu_channels)$/, showPlansMenu);
+  bot.action(/^(?:view_channel|chdays|unlock)_(ch_[a-z0-9]+)(?:_d\d+)?$/, async ctx => {
+    const plan = plansDb.getSingleForChannel(ctx.match[1]);
+    if (!plan || !plan.active) return showPlansMenu(ctx);
+    await showPlanCard(ctx, plan);
   });
 
   bot.action('plans_trials', async ctx => {
@@ -500,6 +482,11 @@ function register(bot) {
     await askDays(ctx, plan);
   });
 
+  bot.action(/^plan_pick_(\S+)_(\d{1,3})$/, async ctx => {
+    clearState(ctx.from.id);
+    await showConfirm(ctx, plansDb.getById(ctx.match[1]), ctx.match[2]);
+  });
+
   bot.on('text', async (ctx, next) => {
     const state = getState(ctx.from.id);
     if (!state || state.step !== 'awaiting_days') return next();
@@ -543,16 +530,10 @@ function register(bot) {
     const userId = ctx.from.id;
     const members = subscriptionsDb.listByGroup(ctx.match[1]).filter(s => String(s.userId) === String(userId));
     if (members.length === 0) return showSubs(ctx);
-    const plan = members[0].planId ? plansDb.getById(members[0].planId) : null;
-    if (plan) return showConfirm(ctx, plan, members[0].periodDays); // same length as last time; they can change it on the plan screen
-    // Old per-channel unlock (no plan record): send them to that channel.
-    await ctx.reply(
-      t(userId, 'plan_unavailable'),
-      Markup.inlineKeyboard([
-        [btnSuccess(t(userId, 'btn_channels'), `view_channel_${members[0].channelId}`)],
-        navRow('menu_subs', t(userId, 'back'), t(userId, 'home'))
-      ])
-    );
+    // Older purchases made through the Channels menu have no plan record: use the channel's own plan.
+    const plan = (members[0].planId && plansDb.getById(members[0].planId)) || plansDb.getSingleForChannel(members[0].channelId);
+    if (plan && plan.active) return showConfirm(ctx, plan, members[0].periodDays); // same length as last time; they can change it on the plan screen
+    await ctx.reply(t(userId, 'plan_unavailable'), Markup.inlineKeyboard([navRow('menu_subs', t(userId, 'back'), t(userId, 'home'))]));
   });
 
   // Fresh owner-locked links for an active subscription (links expire, and a
