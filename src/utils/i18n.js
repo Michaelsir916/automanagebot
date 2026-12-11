@@ -30,7 +30,6 @@ const S = {
     menu_title: '🏠 <b>Main Menu</b>',
     menu_expiring: '⏳ {title}: <b>{left}</b> left',
     btn_plans: '🛒 Plans',
-    btn_channels: '📢 Channels',
     btn_wallet: '💰 Wallet',
     btn_account: '👤 My Account',
     btn_help: '❓ Help / Support',
@@ -114,16 +113,11 @@ const S = {
     gift_done: '🎁 You gifted {amount}⭐ to user {to}.',
     gift_received: '🎁 You received a gift of {amount}⭐! Check your wallet.',
 
-    plans_title: '🎟 <b>Plans</b>\n\nPick a single-channel plan or save more with a bundle.',
-    btn_single_plans: '🎟 Single Channel Plans',
-    btn_bundles: '📦 Bundles',
+    plans_title: '🛒 <b>What do you want to buy?</b>\n\nPick a channel or a bundle. You choose how many days.',
+    no_plans: 'Nothing is on sale right now. Please check back later.',
+    btn_quick_days: '📅 {days} days',
     btn_trial: '🎁 Free/Trial Plans',
-    no_single_plans: 'No single-channel plans right now.',
     no_bundles: 'No bundles right now.',
-    no_channel_plans: 'No plans for this channel right now.',
-    choose_channel: '📢 Choose a channel:',
-    channel_plans_title: '📢 <b>{title}</b> — available plans:',
-    bundles_title: '📦 Available bundles:',
     plan_card:
       '{icon} <b>{title}</b>{trial}\n\n' +
       '{desc}' +
@@ -133,19 +127,11 @@ const S = {
       '💰 Your balance: <b>{balance} ⭐</b>',
     price_plain: '💵 Price: <b>{price} ⭐</b>',
     price_per_day: '💵 Price: <b>{price} ⭐</b> per day',
-    per_day_suffix: ' per day',
     duration_choose: 'you choose ({min}–{max} days)',
     btn_choose_days: '📅 Choose days',
     btn_extend_days: '🔁 Extend — choose days',
     ask_days: '📅 <b>How many days do you want?</b>\n\nSend a whole number from {min} to {max}.\n💵 {price} ⭐ per day',
     days_invalid: '❌ Please send a whole number from {min} to {max}.',
-    unlock_confirm:
-      '🧾 <b>Confirm purchase</b>\n\n' +
-      '📢 {title}\n' +
-      '⏱ {days} day(s)\n' +
-      '💵 Amount: <b>{price} ⭐</b>\n' +
-      '💰 Current balance: {balance} ⭐\n' +
-      '➡️ After purchase: <b>{after} ⭐</b>',
     price_discount:
       '💵 Price: <s>{base} ⭐</s>\n' +
       '{lines}' +
@@ -188,21 +174,6 @@ const S = {
     btn_enable_auto: '🔁 Auto-Renew ON',
     btn_disable_auto: '🔁 Auto-Renew OFF',
 
-    channels_title: '📢 Available Channels:',
-    no_channels: 'No channels available right now. Please check back later.',
-    channel_card:
-      '📢 <b>{title}</b>\n\n{desc}' +
-      '💵 Price: <b>{price} ⭐</b>{unit}\n{duration}' +
-      '💰 Balance: <b>{balance} ⭐</b>\n\n' +
-      'Unlocking gives you a personal join link that works only for you.',
-    channel_duration: '⏱ Duration: <b>{days} day(s)</b>\n',
-    channel_choose_days: '⏱ You choose the days ({min}–{max})\n',
-    channel_unavailable: 'This channel is no longer available.',
-    btn_unlock_channel: '🔓 Unlock Access',
-    channel_unlocked:
-      '✅ Access unlocked for <b>{title}</b>!\n\n🔗 Your join link:\n{link}\n{expiry}\n' +
-      '⚠️ This link works for <b>you only</b>. Open it, send the join request, and it is approved automatically.',
-    channel_unlock_failed: '⚠️ Could not generate your link. You have not been charged. Please try again.',
 
     subs_none: '📭 No active subscriptions.',
     subs_title: '📜 <b>My Subscriptions</b>',
