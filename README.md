@@ -1,77 +1,116 @@
-# Telegram Paid Access Bot
+<div align="center">
 
-A production-ready Telegram bot that sells time-limited, single-use access to private channels. Payments are made in Telegram Stars, and every invite link is locked to the user who bought it.
+<img width="100%" src="https://capsule-render.vercel.app/api?type=waving&height=240&color=gradient&customColorList=6,11,20&text=Telegram%20Paid%20Access%20Bot&fontAlign=50&fontAlignY=38&fontSize=44&fontColor=ffffff&desc=Wallet-based%20paid%20channel%20access%20%E2%80%A2%20powered%20by%20Telegram%20Stars&descAlign=50&descAlignY=58&animation=fadeIn" alt="Telegram Paid Access Bot banner" />
 
-![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-339933?style=flat-square&logo=node.js&logoColor=white)
-![Telegraf](https://img.shields.io/badge/Telegraf-4.x-26A5E4?style=flat-square&logo=telegram&logoColor=white)
-![Payments](https://img.shields.io/badge/Payments-Telegram%20Stars-FFC800?style=flat-square&logo=telegram&logoColor=white)
-![Storage](https://img.shields.io/badge/Storage-SQLite%20%2B%20JSON-003B57?style=flat-square&logo=sqlite&logoColor=white)
-![PM2](https://img.shields.io/badge/Process%20Manager-PM2-2B037A?style=flat-square&logo=pm2&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-8A2BE2?style=flat-square)
+<a href="https://git.io/typing-svg">
+  <img src="https://readme-typing-svg.demolab.com/?font=Fira+Code&weight=600&size=22&duration=2800&pause=900&color=58A6FF&center=true&vCenter=true&width=700&lines=Sell+access+to+private+channels+with+%E2%AD%90+Stars;One-time%2C+user-locked+join+links;Automatic+misuse+detection+%26+auto-kick;Full+wallet+%2B+admin+control+panel" alt="Typing SVG" />
+</a>
 
-**Contents:** [Overview](#overview) · [Features](#features) · [How It Works](#how-it-works) · [Getting Started](#getting-started) · [Configuration](#configuration) · [Adding a Channel](#adding-a-channel) · [Project Structure](#project-structure) · [Security Model](#security-model) · [Data Storage](#data-storage) · [Contributing](#contributing) · [License](#license)
+<br/>
+
+<p>
+  <img src="https://img.shields.io/badge/Node.js-22.5%2B-339933?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js 22.5+" />
+  <img src="https://img.shields.io/badge/Telegraf-4.x-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegraf 4.x" />
+  <img src="https://img.shields.io/badge/Payments-Telegram%20Stars-FFC800?style=for-the-badge&logo=telegram&logoColor=black" alt="Telegram Stars" />
+  <img src="https://img.shields.io/badge/License-MIT-8A2BE2?style=for-the-badge" alt="MIT License" />
+  <img src="https://img.shields.io/badge/PRs-welcome-2ECC71?style=for-the-badge" alt="PRs Welcome" />
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Storage-SQLite%20%2B%20Atomic%20JSON-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
+  <img src="https://img.shields.io/badge/Process%20Manager-PM2-2B037A?style=flat-square&logo=pm2&logoColor=white" alt="PM2" />
+  <img src="https://img.shields.io/badge/Deployment-VPS%20%7C%20Self--Hosted-FF6F61?style=flat-square" alt="Self-hosted" />
+  <img src="https://img.shields.io/badge/Status-Production%20Ready-2ECC71?style=flat-square" alt="Production ready" />
+</p>
+
+**Sell time-limited, single-use access to private Telegram channels, paid entirely in ⭐ Telegram Stars, with zero-trust link protection built in.**
+
+[✨ Features](#-features) · [🔄 How It Works](#-how-it-works) · [🚀 Getting Started](#-getting-started) · [⚙️ Configuration](#%EF%B8%8F-configuration) · [🗂️ Structure](#%EF%B8%8F-project-structure) · [🔒 Security](#-security-model) · [📄 License](#-license)
+
+</div>
 
 ---
 
-## Overview
+## 📖 Overview
 
-Telegram Paid Access Bot turns any private Telegram channel into a paid product. Users top up an in-bot wallet with Telegram Stars, then spend the balance to unlock a personal, one-time join link for the number of days they choose.
+**Telegram Paid Access Bot** turns any private Telegram channel into a paid product. Users top up an in-bot **wallet** with **Telegram Stars ⭐**, then spend it to unlock a **personal, one-time join link** for the number of days they choose.
 
-The link belongs to exactly one person. If anyone else uses it, the request is declined, the rightful owner is reassured, and admins receive a real-time alert with one-tap actions to message the user or refund them.
+The link belongs to exactly one person. If anyone else tries it, the request is declined, the rightful owner is reassured, and admins get a real-time alert with one-tap **message** and **refund** actions.
 
-There is no third-party payment gateway and no manual link sharing. Install dependencies, add your bot token, and the paid-membership flow runs automatically.
+> 💡 No third-party payment gateway. No manual link sharing. Install, add your bot token, and the paid-membership flow runs by itself.
 
-## Features
+<br/>
 
-### Payments and Wallet
-- Wallet top-up with Telegram Stars (native, no external gateway)
-- Preset recharge packages with bonuses, plus custom amounts
-- Per-day pricing: members choose 1–365 days and see the total before confirming
-- Channel bundles priced per day; legacy fixed-length and free trial plans remain supported
-- Coupon codes, renewal discounts and win-back coupons after expiry
-- Referral rewards, paid on the referred user's first recharge
-- Manual UPI payments with screenshot approval, and receipts
-- Peer-to-peer balance gifting and full transaction history
-- Per-admin test price, so the complete flow can be tried for 1 Star without affecting real pricing
+## ✨ Features
 
-### Access Control
-- One-time, user-locked join links built on `chat_join_request`
-- Automatic approval of the rightful buyer and decline of everyone else
-- Immediate link revocation after use, leaving no replay risk
-- A `chat_member` monitor that catches joins which bypass the paid flow
-- Optional auto-kick for unauthorized members
+<table>
+<tr>
+<td width="50%" valign="top">
 
-### Admin Panel
-- Live dashboard header; panel grouped into Payments and Members hubs
-- Add, edit, activate and deactivate channels and bundles
-- Manual link generation (targeted or open)
-- Find User, Tickets, Revenue report, Coupons and UPI Pending queues
-- Segmented broadcast with preview
-- Ban list, audit log, payment history and live channel member counts
-- Multi-admin roles with granular permissions
-- Settings screen for toggles, values, recharge packages, backup, restore and maintenance mode, all changeable without a restart
+### 💰 Payments & Wallet
+- ⭐ Top up with **Telegram Stars** (native, no gateway)
+- 🎁 Recharge bonus packages + custom amounts
+- 📅 **Per-day pricing**: members pick 1–365 days and see the total first
+- 📦 Channel **bundles**; legacy fixed plans and free trials still work
+- 🏷️ Coupon codes, renewal discounts, win-back coupons
+- 🤝 Referral rewards on the referred user's first recharge
+- 🇮🇳 Manual **UPI** payments with screenshot approval
+- 🧾 Receipts and full transaction history
+- 💸 Peer-to-peer balance gifting
+- 🧪 **Per-admin test price**: try the whole flow for 1⭐
 
-### Communication and Automation
-- Real-time misuse and intrusion alerts with the exact link involved
-- One-tap "Message this user" relay chat, which works even without a username
-- One-tap refund-to-wallet for a compromised link
-- Expiry reminders (default 3 and 1 day before) with a Renew button
-- Automatic backup to super admins' DMs (every 12 hours by default)
+</td>
+<td width="50%" valign="top">
 
-### Reliability
-- Automatic retries on timeouts, connection resets and flood-wait
-- Instant button acknowledgement; repeat taps are ignored while an action is processing
-- Screens are edited in place instead of piling up messages
-- The bot waits for Telegram at boot instead of crashing
-- Long-running handlers time out after 5 minutes
+### 🔐 Access Control
+- 🔗 One-time, **user-locked** links via `chat_join_request`
+- ✅ Auto-approve the rightful buyer
+- ❌ Auto-decline everyone else
+- ⚡ Link **revoked instantly** after use, no replay risk
+- 🛡️ `chat_member` safety net catches bypass joins
+- 🚪 Optional **auto-kick** for unauthorized members
 
-### User Experience
-- Two-column main menu: Plans, Wallet, My Account, Help
-- Expiry line on the home screen, with Back and Home on every screen
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-## How It Works
+### 🛠️ Admin Panel
+- 📊 Live dashboard header, grouped **Payments** and **Members** hubs
+- 📢 Add / edit / activate / deactivate channels and bundles
+- 🔑 Manual link generation (targeted or open)
+- 🔍 Find User, 🎫 Tickets, 📈 Revenue report, 🎟️ Coupons, ⏳ UPI Pending
+- 📣 Segmented **broadcast** with preview
+- 🚫 Ban list, 📜 audit log, 💳 payment history
+- 👑 Multi-admin roles with granular permissions
+- ⚙️ Settings: toggles, values, packages, backup, restore, maintenance mode (no restart needed)
 
-Every invite link uses Telegram's `creates_join_request: true` flag, so nobody joins instantly. Each user sends a join request, and the bot decides in real time whether to approve it.
+</td>
+<td width="50%" valign="top">
+
+### 💬 Communication & Automation
+- 🚨 Real-time misuse and intrusion alerts
+- 💌 One-tap **"Message this user"** relay, works without a username
+- 🔄 One-tap **refund-to-wallet** for a compromised link
+- 🔔 Expiry reminders (3 and 1 day before) with a **Renew** button
+- 💾 Automatic backup to super admins' DMs every 12 hours
+
+### 📶 Built for Slow Networks
+- 🔁 Auto-retry on timeouts, resets and flood-wait
+- ⚡ Instant button response, duplicate taps ignored
+- 🖼️ Screens edit in place, no message clutter
+- 🕒 Waits for Telegram at boot instead of crashing
+- ⏱️ 5-minute timeout on long-running handlers
+
+</td>
+</tr>
+</table>
+
+<br/>
+
+## 🔄 How It Works
+
+Every invite link uses Telegram's `creates_join_request: true` flag, so nobody joins instantly. They send a **join request**, and the bot decides in real time.
 
 ```mermaid
 sequenceDiagram
@@ -82,47 +121,49 @@ sequenceDiagram
     participant Channel
     actor Admin
 
-    User->>Bot: Recharge via Stars
+    User->>Bot: Recharge ⭐ via Stars
     Bot->>TG: sendInvoice (currency: XTR)
     TG-->>User: Payment sheet
     User->>TG: Pay
     TG-->>Bot: successful_payment
     Bot->>DB: Credit balance
 
-    User->>Bot: Unlock channel
-    Bot->>TG: createChatInviteLink (creates_join_request)
+    User->>Bot: 🔓 Unlock channel
+    Bot->>TG: createChatInviteLink(creates_join_request)
     TG-->>Bot: Personal one-time link
     Bot->>DB: Debit price
-    Bot-->>User: Link (works for you only)
+    Bot-->>User: 🔗 Your link (works for you only)
 
-    User->>Channel: Open link, send join request
+    User->>Channel: Tap link → join request
     Channel->>Bot: chat_join_request event
-    Bot->>Bot: Requester == link owner?
+    Bot->>Bot: requester == link owner?
 
-    alt Same user
+    alt ✅ Same user
         Bot->>TG: approveChatJoinRequest
         Bot->>TG: revokeChatInviteLink
         TG-->>Channel: User is in
-    else Someone else
+    else ❌ Someone else
         Bot->>TG: declineChatJoinRequest
-        Bot-->>User: Notice: your link is still safe
-        Bot-->>Admin: Misuse alert (message / refund buttons)
+        Bot-->>User: ⚠️ "Your link is still safe"
+        Bot-->>Admin: 🚨 Misuse alert (message / refund buttons)
     end
 ```
 
-As a second layer of defense, `chat_member` updates are also monitored. Anyone who joins through an old primary invite link, or is added directly, is reported with the exact link used and, if enabled, auto-kicked.
+> 🛡️ **Second layer of defense:** `chat_member` updates are monitored too, so anyone who joins through an old primary invite link, or is added directly, is reported with the exact link used and (optionally) auto-kicked.
 
-## Getting Started
+<br/>
 
-### Prerequisites
+## 🚀 Getting Started
+
+### 📋 Prerequisites
 
 | Requirement | Notes |
 |---|---|
-| Node.js 22.5+ | Required for the built-in `node:sqlite` module |
-| Bot token | Create one with [@BotFather](https://t.me/BotFather) |
-| Private channel(s) | The bot must be an admin with the *Invite Users via Link* and *Ban Users* permissions |
+| 🟢 **Node.js 22.5+** | Needed for the built-in `node:sqlite` module |
+| 🤖 **Bot token** | From [@BotFather](https://t.me/BotFather) |
+| 📢 **Private channel(s)** | Bot must be an **admin** with *Invite Users via Link* and *Ban Users* permissions |
 
-### Installation
+### 📥 Installation
 
 ```bash
 git clone https://github.com/Michaelsir916/automanagebot.git
@@ -139,15 +180,18 @@ ADMIN_IDS=123456789
 AUTO_KICK_UNPAID=true
 ```
 
-> **Important:** Every admin, whether bootstrap or added later, must send `/start` to the bot at least once. Telegram does not let a bot message a user who has not started a conversation with it, and alerts and relay chat depend on this.
+> [!IMPORTANT]
+> Every admin (bootstrap or added later) must send `/start` to the bot at least once. Telegram won't let a bot message a user who hasn't started a conversation with it, and alerts and relay chat depend on this.
 
-Start the bot:
+Run it:
 
 ```bash
 npm start
 ```
 
-### Production Deployment (PM2)
+<details>
+<summary><b>🔧 Deploying with PM2 (recommended for a VPS)</b></summary>
+<br/>
 
 ```bash
 pm2 start ecosystem.config.js
@@ -155,36 +199,45 @@ pm2 save
 pm2 logs paid-access-bot
 ```
 
-The included `ecosystem.config.js` restarts the bot on crash and caps memory at 300 MB. Check `pm2 list` for duplicate processes: a second running copy causes 409 conflicts.
+The included `ecosystem.config.js` auto-restarts on crash and caps memory at 300 MB.
 
-### First-Time Setup Checklist
+> [!WARNING]
+> Check `pm2 list` for duplicate processes. A second running copy causes 409 conflicts.
 
-1. Run `npm install`, then `npm start`.
-2. Send `/admin` to the bot and open **Settings**.
-3. For UPI payments, go to **Edit Values**, set the UPI ID and name, then turn UPI on.
-4. Tap **Backup Now** once to confirm the backup file reaches your DM.
-5. Run the bot under PM2 for 24/7 operation.
+</details>
 
-## Configuration
+### ✅ First-Time Setup Checklist
+
+1. `npm install`, then `npm start`
+2. Send `/admin` to the bot and open **⚙️ Settings**
+3. For UPI: **Edit Values** → set UPI ID and name → turn UPI **ON**
+4. Tap **💾 Backup Now** once to confirm the file reaches your DM
+5. Run under **PM2** for 24/7 uptime
+
+<br/>
+
+## ⚙️ Configuration
 
 | Variable | Description | Default |
 |---|---|---|
-| `BOT_TOKEN` | Bot token from @BotFather | Required |
-| `ADMIN_IDS` | Comma-separated Telegram user IDs. These are bootstrap super admins with permanent full access, independent of `data/admins.json` | Required |
-| `AUTO_KICK_UNPAID` | Automatically remove anyone who becomes a member without going through the paid flow | `true` |
+| `BOT_TOKEN` | Your bot token from @BotFather | *required* |
+| `ADMIN_IDS` | Comma-separated Telegram user IDs. **Bootstrap super admins** with permanent full access, independent of `data/admins.json` | *required* |
+| `AUTO_KICK_UNPAID` | Auto-kick anyone who becomes a member without going through the paid flow | `true` |
 
-Operational settings (toggles, values, packages, reminders, maintenance mode) are managed from **Admin Panel → Settings** and take effect without a restart.
+> 🎛️ Everything else (toggles, values, packages, reminders, maintenance mode) is changed from **Admin Panel → ⚙️ Settings** and applies instantly, no restart.
 
-## Adding a Channel
+<br/>
 
-1. Add the bot as an admin of your private channel with the permissions listed above.
-2. In the bot, open **Admin Panel → Manage Channels → Add Channel**.
-3. Send the channel's numeric chat ID. Forward any message from the channel to `@userinfobot`, or read it from the bot's console logs the first time it sees an update from that chat. IDs look like `-100xxxxxxxxxx`.
-4. Set a title, a price per day (Stars) and a test price (Stars, for admins).
+## 📢 Adding a Channel
 
-## Project Structure
+1. Add the bot as an **admin** in your private channel with the permissions above
+2. In the bot: **Admin Panel → Manage Channels → ➕ Add Channel**
+3. Send the channel's numeric chat ID. Forward any message from the channel to `@userinfobot`, or read it from the bot's console logs (IDs look like `-100xxxxxxxxxx`)
+4. Set a title, a **price per day (⭐)**, and a **test price (⭐ for admins)**
 
-Abbreviated view of the main modules:
+<br/>
+
+## 🗂️ Project Structure
 
 ```text
 automanagebot/
@@ -194,8 +247,8 @@ automanagebot/
 └── src/
     ├── bot.js                # Entry point, wires everything together
     ├── config.js             # Environment variables
-    ├── state.js              # In-memory wizard and relay-chat state
-    ├── db/                   # Data access layer (SQLite + atomic JSON)
+    ├── state.js              # In-memory wizard & relay-chat state
+    ├── db/                   # Data layer (SQLite + atomic JSON)
     │   ├── atomicWrite.js
     │   ├── channels.js
     │   ├── wallets.js
@@ -209,12 +262,12 @@ automanagebot/
     │   ├── notify.js
     │   └── keyboards.js
     └── handlers/
-        ├── start.js          # /start and main menu
-        ├── channels.js       # Browse and unlock channels
+        ├── start.js          # /start, main menu
+        ├── channels.js       # Browse + unlock channels
         ├── wallet.js         # Recharge, gift, history
-        ├── joinRequest.js    # Core approve/decline logic
+        ├── joinRequest.js    # 🔐 Core approve/decline logic
         ├── memberGuard.js    # Unauthorized-join safety net
-        ├── relayChat.js      # Admin-to-user messaging
+        ├── relayChat.js      # Admin ↔ user messaging
         └── admin/            # Admin panel screens
             ├── panel.js
             ├── channelManage.js
@@ -227,34 +280,42 @@ automanagebot/
             └── refundAction.js
 ```
 
-## Security Model
+<br/>
 
-- **Deduct-after-success:** the wallet is debited only after the invite link has been created, so a Telegram API failure never charges a user for nothing.
-- **Single source of truth per link:** every issued link is tracked with its owner, status and price in the `links` table of `data/bot.db`.
-- **Immediate revocation:** a link is revoked on Telegram's side the moment it is used, so a screenshot of a used link is worthless.
-- **Two independent guards:** `chat_join_request` handles the normal flow, and `chat_member` catches anything that arrives by another route.
-- **Bootstrap admins cannot be locked out:** `ADMIN_IDS` in `.env` always has full access, regardless of `data/admins.json`.
+## 🔒 Security Model
 
-## Data Storage
+| 🛡️ Protection | How it works |
+|---|---|
+| **Deduct-after-success** | Wallet is debited only after the invite link is created, so an API failure never charges a user for nothing |
+| **Single source of truth** | Every link is tracked with owner, status and price in the `links` table of `data/bot.db` |
+| **Immediate revocation** | A used link is revoked on Telegram's side at once; a screenshot of it is worthless |
+| **Two independent guards** | `chat_join_request` handles the normal flow, `chat_member` catches anything that slips through |
+| **Admins can't be locked out** | `ADMIN_IDS` in `.env` always has full access, whatever `data/admins.json` says |
 
-Data that grows with users or activity is stored in a SQLite database (`data/bot.db`) using Node's built-in `node:sqlite`. This covers users, wallets, payments, subscriptions, invite links, jobs, refunds, coupons, tickets, UPI payments, removed members and membership events.
+<br/>
 
-Small, admin-managed settings stay as JSON files under `data/`. They are git-ignored, created automatically, and written atomically (to a temporary file, then renamed). On first start, legacy JSON files for the migrated data are imported once and renamed to `*.migrated`.
+## 💾 Data Storage
 
-| File | Contents |
+Everything that grows with users or activity is stored in **SQLite** (`data/bot.db`, Node's built-in `node:sqlite`): users, wallets, payments, subscriptions, invite links, jobs, refunds, coupons, tickets, UPI payments, removed members and membership events.
+
+Small admin-managed settings stay as JSON under `data/` (git-ignored, auto-created), written **atomically** to a temp file and then renamed. On first start, legacy JSON files for the moved data are imported once and renamed to `*.migrated`.
+
+| 📁 File | Contents |
 |---|---|
 | `bot.db` | Users, wallets, payments, subscriptions, links, jobs, refunds, coupons, tickets, UPI payments, removed members, membership events |
 | `channels.json` | Configured channels, prices, active status |
 | `admins.json` | Moderators added beyond the bootstrap `ADMIN_IDS` |
 | `bans.json` | Banned users |
 
-Back up the `data/` folder regularly. The bot also does this for you every 12 hours by default.
+> 💡 Back up the `data/` folder regularly. The bot already does it for you every 12 hours by default.
+>
+> This is intentionally a single-process design. To scale past one instance, swap the modules in `src/db/` for a networked database; handlers don't need to change.
 
-The bot is intentionally a single-process design. To scale beyond one instance, replace the modules in `src/db/` with a networked database; handlers do not need to change, because all data access already goes through that layer.
+<br/>
 
-## Contributing
+## 🤝 Contributing
 
-Contributions, issues and feature requests are welcome. For major changes, please open an issue first to discuss what you would like to change.
+Contributions, issues and feature requests are welcome! For major changes, please open an issue first.
 
 ```bash
 git checkout -b feature/your-idea
@@ -265,6 +326,18 @@ git push origin feature/your-idea
 
 Then open a pull request.
 
-## License
+<br/>
 
-Distributed under the MIT License. See `LICENSE` for details.
+## 📄 License
+
+Distributed under the **MIT License**. See `LICENSE` for details.
+
+<br/>
+
+<div align="center">
+
+<img width="100%" src="https://capsule-render.vercel.app/api?type=waving&height=120&color=gradient&customColorList=6,11,20&section=footer" />
+
+**⭐ If this project is useful to you, consider giving it a star!**
+
+</div>
