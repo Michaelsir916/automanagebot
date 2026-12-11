@@ -44,11 +44,11 @@ function fakeBot() {
   };
 }
 
-function fakeCtx() {
+function fakeCtx(userId = USER) {
   const replies = [];
   return {
     replies,
-    from: { id: Number(USER) },
+    from: { id: Number(userId) },
     telegram: h.fakeTelegram(),
     reply: async (text, extra) => { replies.push({ text, extra }); },
     editMessageText: async () => {},
@@ -63,7 +63,6 @@ function fakeCtx() {
 function setupBot() {
   const bot = fakeBot();
   require('../src/handlers/subscribe').register(bot);
-  require('../src/handlers/channels').register(bot);
   return bot;
 }
 
@@ -154,27 +153,66 @@ test('fixed-length plans keep working exactly as before', async () => {
   assert.strictEqual(subsDb.listByUser(USER)[0].periodDays, 30);
 });
 
-test('quick channel unlock: choose days, confirm, pay price x days', async () => {
-  walletsDb.addTransaction(USER, 100, 'recharge', {});
+test('the quick "7 days" button goes straight to the confirm screen', async () => {
+  // A different member: a repeat purchase of the same plan within 25 s is blocked on purpose.
+  walletsDb.addTransaction('78', 500, 'recharge', {});
+  const bot = setupBot();
+  const ctx = fakeCtx('78');
+  await bot.press('plan_days_plan_pd', ctx);
+  assert.ok(ctx.buttons().includes('plan_pick_plan_pd_7'));
+  await bot.press('plan_pick_plan_pd_7', ctx);
+  assert.match(ctx.last().text, /70/);
+  assert.ok(ctx.buttons().includes('plan_buy_plan_pd_d7'));
+  await bot.press('plan_buy_plan_pd_d7', ctx);
+  assert.strictEqual(walletsDb.getBalance('78'), 430);
+});
+
+test('one list shows channels and bundles together; the old Channels buttons land there', async () => {
+  channelsDb.add({ id: 'ch_2', chatId: '-1002', title: 'Silver Channel', active: true });
+  channelsDb.add({ id: 'ch_off', chatId: '-1003', title: 'Hidden', active: false });
+  plansDb.add({ id: 'plan_s2', type: 'single', auto: true, title: 'Silver Channel', channelIds: ['ch_2'], perDay: true, price: 4, active: true });
+  plansDb.add({ id: 'plan_off', type: 'single', auto: true, title: 'Hidden', channelIds: ['ch_off'], perDay: true, price: 4, active: true });
+  plansDb.add({ id: 'plan_b', type: 'bundle', title: 'Everything', channelIds: ['ch_1', 'ch_2'], perDay: true, price: 12, active: true });
+  const bot = setupBot();
+
+  for (const data of ['menu_plans', 'menu_channels', 'plans_bundles', 'plans_by_channel']) {
+    const ctx = fakeCtx();
+    await bot.press(data, ctx);
+    const b = ctx.buttons();
+    assert.ok(b.includes('plan_view_plan_s2') && b.includes('plan_view_plan_b') && b.includes('plan_view_plan_pd'), data);
+    assert.ok(!b.includes('plan_view_plan_off'), 'plans of inactive channels are not offered');
+    assert.ok(!b.includes('plans_bundles') && !b.includes('plans_by_channel'), 'no separate sub-menus any more');
+  }
+
+  const ctx = fakeCtx();
+  await bot.press('view_channel_ch_2', ctx);   // old button
+  assert.match(ctx.last().text, /Silver Channel/);
+  assert.ok(ctx.buttons().includes('plan_days_plan_s2'));
+});
+
+test('every channel gets exactly one plan of its own, older channels included', () => {
+  channelsDb.add({ id: 'ch_old', chatId: '-1010', title: 'Old fixed', price: 100, testPrice: 1, durationDays: 30, active: true });
+  channelsDb.add({ id: 'ch_old2', chatId: '-1011', title: 'Old per day', price: 5, perDay: true, testPrice: 1, active: true });
+  channelsDb.add({ id: 'ch_new', chatId: '-1012', title: 'No price yet', active: true });
+  for (let i = 0; i < 2; i++) channelsDb.list().forEach(c => plansDb.ensureSinglePlan(c)); // running twice must not duplicate
+
+  const fixed = plansDb.getSingleForChannel('ch_old');
+  assert.deepStrictEqual([fixed.perDay, fixed.price, fixed.durationDays, fixed.auto], [undefined, 100, 30, true]);
+  const perDay = plansDb.getSingleForChannel('ch_old2');
+  assert.deepStrictEqual([perDay.perDay, perDay.price, perDay.auto], [true, 5, true]);
+  assert.strictEqual(plansDb.getSingleForChannel('ch_new'), null, 'no price -> nothing to sell yet');
+  assert.strictEqual(plansDb.list().filter(p => p.channelIds[0] === 'ch_old').length, 1);
+  assert.strictEqual(plansDb.getSingleForChannel('ch_1').id, 'plan_pd', 'an existing plan is reused, not duplicated');
+});
+
+test('renewing a purchase made through the old Channels menu uses that channel\'s plan', async () => {
+  walletsDb.addTransaction(USER, 500, 'recharge', {});
+  const [s] = subsDb.startGroup([{ channelId: 'ch_1', chatId: '-1001', linkId: 'l1' }], USER, 4, null); // no plan id
   const bot = setupBot();
   const ctx = fakeCtx();
-
-  await bot.press('view_channel_ch_1', ctx);
-  assert.match(ctx.last().text, /per day/);
-  assert.ok(ctx.buttons().includes('chdays_ch_1'));
-
-  await bot.press('chdays_ch_1', ctx);
-  await bot.type('0', ctx);
-  assert.match(ctx.last().text, /whole number/);
-  await bot.type('5', ctx);
-  assert.match(ctx.last().text, /50/);
-  assert.ok(ctx.buttons().includes('unlock_ch_1_d5'));
-
-  await bot.press('unlock_ch_1_d5', ctx);
-  assert.strictEqual(walletsDb.getBalance(USER), 50);
-  const [sub] = subsDb.listByUser(USER);
-  assert.strictEqual(sub.periodDays, 5);
-  assert.strictEqual(sub.channelId, 'ch_1');
+  await bot.press(`sub_renew_${s.groupId}`, ctx);
+  assert.match(ctx.last().text, /40/, '4 days x 10 stars, same length as before');
+  assert.ok(ctx.buttons().includes('plan_buy_plan_pd_d4'));
 });
 
 test('auto-renew charges the days the member bought and extends by the same days', async () => {
@@ -197,33 +235,38 @@ test('auto-renew charges the days the member bought and extends by the same days
   assert.strictEqual(walletsDb.getWallet(USER).transactions.find(t => t.type === 'plan_auto_renew').days, 5);
 });
 
-test('admin wizards create per-day channels and plans without asking for a length', async () => {
+test('adding a channel creates its per-day plan; bundles are the only plans an admin adds', async () => {
   const { setState, getState } = require('../src/state');
   const bot = fakeBot();
   require('../src/handlers/admin/channelManage').register(bot);
   require('../src/handlers/admin/planManage').register(bot);
   const ctx = fakeCtx();
   ctx.from = { id: 1 };
+  ctx.answerCbQuery = async () => {};
   clearState(1);
 
   setState(1, 'admin_add_channel_testprice', { chatId: '-100999', title: 'New Ch', price: 7 });
   await bot.type('1', ctx);
   const channel = channelsDb.listActive().find(c => c.title === 'New Ch');
-  assert.strictEqual(channel.perDay, true);
-  assert.strictEqual(channel.price, 7);
-  assert.ok(!channel.durationDays);
+  assert.ok(channel);
+  assert.ok(!channel.price && !channel.durationDays, 'the channel itself carries no price');
+  const plan = plansDb.getSingleForChannel(channel.id);
+  assert.deepStrictEqual([plan.perDay, plan.price, plan.testPrice, plan.auto, plan.durationDays], [true, 7, 1, true, undefined]);
   assert.match(ctx.last().text, /per day/);
-
-  setState(1, 'admin_plan_single_title', { channelId: channel.id });
-  await bot.type('Silver', ctx);
-  assert.match(ctx.last().text, /PER DAY/);
-  await bot.type('3', ctx);
-  await bot.type('1', ctx);
-  const plan = plansDb.list().find(p => p.title === 'Silver');
-  assert.strictEqual(plan.perDay, true);
-  assert.strictEqual(plan.price, 3);
-  assert.ok(!plan.durationDays);
   assert.strictEqual(getState(1), null);
+
+  await bot.press('admin_channels', ctx);
+  assert.match(ctx.last().extra.reply_markup.inline_keyboard.flat().map(b => b.text).join(' '), /New Ch — 7⭐ per day/);
+  await bot.press(`admin_ch_${channel.id}`, ctx);
+  const buttons = ctx.last().extra.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
+  assert.ok(buttons.includes(`admin_plan_edit_price_${plan.id}`) && !buttons.some(b => b.includes('duration')));
+
+  await bot.press('admin_plans', ctx);
+  assert.ok(!ctx.last().text.includes('New Ch'), 'the channel plan is edited from the channel screen');
+  assert.ok(!ctx.buttons().includes('admin_plan_add_single'), 'no more single-plan wizard');
+
+  await bot.press(`admin_ch_delyes_${channel.id}`, ctx);
+  assert.strictEqual(plansDb.getSingleForChannel(channel.id), null, 'deleting a channel removes its plan');
 });
 
 test('switching an old fixed plan to per-day pricing', async () => {

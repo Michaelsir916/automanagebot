@@ -132,9 +132,14 @@ test('handlers register and callback buttons route to the intended handler', () 
   };
 
   expectRoute('admin_ch_ch_abc123', 'admin_ch_(ch_');
-  expectRoute('admin_ch_price_ch_abc123', 'admin_ch_price_');
-  expectRoute('admin_ch_testprice_ch_abc123', 'admin_ch_testprice_');
-  expectRoute('admin_ch_duration_ch_abc123', 'admin_ch_duration_');
+  expectRoute('admin_plan_edit_price_plan_abc123', 'admin_plan_edit_price_');
+  expectRoute('admin_plan_edit_testprice_plan_abc123', 'admin_plan_edit_testprice_');
+  expectRoute('admin_plan_edit_duration_plan_abc123', 'admin_plan_edit_duration_');
+  expectRoute('admin_plan_perday_plan_abc123', 'admin_plan_perday_');
+  expectRoute('plan_pick_plan_abc123_7', 'plan_pick_');
+  expectRoute('plan_days_plan_abc123', 'plan_days_');
+  expectRoute('view_channel_ch_abc123', 'view_channel');
+  expectRoute('menu_channels', 'menu_channels');
   expectRoute('admin_ch_toggle_ch_abc123', 'admin_ch_toggle_');
   expectRoute('admin_ch_delete_ch_abc123', 'admin_ch_delete_');
   expectRoute('admin_ch_delyes_ch_abc123', 'admin_ch_delyes_');
