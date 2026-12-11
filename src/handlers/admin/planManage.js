@@ -28,15 +28,15 @@ function planSummaryLine(plan) {
 }
 
 async function renderPlanList(ctx) {
-  const list = plansDb.list();
+  // A channel's own plan is priced from the Channels screen, so it is not listed here.
+  const list = plansDb.list().filter(p => !p.auto);
   const lines = list.length
     ? list.map(p => `${planSummaryLine(p)}\n   → ${channelTitles(p.channelIds)}`).join('\n\n')
-    : 'No plans yet.';
+    : 'No bundles yet. Channels are priced from the Channels screen.';
   const rows = list.map(p => [btnPrimary(`${p.active ? '🟢' : '🔴'} ${p.title}`, `admin_plan_view_${p.id}`)]);
-  rows.push([btnSuccess('➕ Add Single-Channel Plan', 'admin_plan_add_single')]);
   rows.push([btnSuccess('➕ Add Bundle Plan', 'admin_plan_add_bundle')]);
   rows.push([Markup.button.callback('⬅️ Back', 'admin_back')]);
-  await ctx.reply(`🎟 <b>Plans & Bundles</b>\n\n${lines}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
+  await ctx.reply(`🎟 <b>Bundles & custom plans</b>\n\n${lines}`, { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) });
 }
 
 function bundleSelectKeyboard(selected) {
@@ -54,24 +54,6 @@ function register(bot) {
     await ctx.answerCbQuery();
     if (!requirePerm(ctx)) return;
     await renderPlanList(ctx);
-  });
-
-  // ---------- Add: single-channel plan ----------
-  bot.action('admin_plan_add_single', async ctx => {
-    await ctx.answerCbQuery();
-    if (!requirePerm(ctx)) return;
-    const list = channelsDb.listActive();
-    if (list.length === 0) return ctx.reply('No active channels yet. Add a channel first from Manage Channels.');
-    const rows = list.map(c => [btnPrimary(c.title, `admin_plan_pick_ch_${c.id}`)]);
-    rows.push([Markup.button.callback('⬅️ Back', 'admin_plans')]);
-    await ctx.reply('Which channel is this plan for?', Markup.inlineKeyboard(rows));
-  });
-
-  bot.action(/admin_plan_pick_ch_(\S+)/, async ctx => {
-    await ctx.answerCbQuery();
-    if (!requirePerm(ctx)) return;
-    setState(ctx.from.id, 'admin_plan_single_title', { channelId: ctx.match[1] });
-    await ctx.reply('Send a title for this plan (e.g. "7 Days Access"):');
   });
 
   // ---------- Add: bundle plan ----------
@@ -206,39 +188,6 @@ function register(bot) {
   bot.on('text', async (ctx, next) => {
     const state = getState(ctx.from.id);
     if (!state) return next();
-
-    if (state.step === 'admin_plan_single_title') {
-      const title = ctx.message.text.trim();
-      setState(ctx.from.id, 'admin_plan_single_price', { ...state.data, title });
-      return ctx.reply('Send the price PER DAY in Stars ⭐ (whole number). Members choose how many days they want.');
-    }
-
-    if (state.step === 'admin_plan_single_price') {
-      const price = parseInt(ctx.message.text.trim(), 10);
-      if (!Number.isInteger(price) || price < 1) return ctx.reply('Invalid price. Send a whole number ⭐.');
-      setState(ctx.from.id, 'admin_plan_single_testprice', { ...state.data, price });
-      return ctx.reply('Send the TEST price in Stars ⭐ for admins (a flat price for any number of days, e.g. 1):');
-    }
-
-    if (state.step === 'admin_plan_single_testprice') {
-      const testPrice = parseInt(ctx.message.text.trim(), 10);
-      clearState(ctx.from.id);
-      if (!Number.isInteger(testPrice) || testPrice < 0) return ctx.reply('Invalid test price. Please start over.');
-      const plan = plansDb.add({
-        id: genId('plan'),
-        type: 'single',
-        title: state.data.title,
-        channelIds: [state.data.channelId],
-        perDay: true,
-        price: state.data.price,
-        testPrice,
-        active: true,
-        createdAt: new Date().toISOString(),
-        createdBy: ctx.from.id
-      });
-      auditDb.add(ctx.from.id, 'plan', `created ${plan.title} ${plan.price}⭐`);
-      return ctx.reply(`✅ Plan created: ${planSummaryLine(plan)}`, { parse_mode: 'HTML' });
-    }
 
     if (state.step === 'admin_plan_bundle_title') {
       const title = ctx.message.text.trim();
