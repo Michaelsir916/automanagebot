@@ -33,6 +33,14 @@ function priceLabel(plan) {
   return `${plan.price}⭐ / ${plan.durationDays > 0 ? `${plan.durationDays} day(s)` : 'lifetime'}`;
 }
 
+// Members see this text when they tap the channel. It is stored on the
+// channel's own plan, because the plan card is what members actually open.
+const MAX_DESC = 300;
+
+function cleanDescription(raw) {
+  return String(raw || '').replace(/[<>]/g, '').replace(/\r/g, '').trim().slice(0, MAX_DESC);
+}
+
 // Callback data is matched with anchored patterns. Unanchored patterns let the
 // generic "channel detail" handler swallow every other admin_ch_* button.
 function register(bot) {
@@ -69,12 +77,14 @@ function register(bot) {
       `Chat ID: ${channel.chatId}\n` +
       `Price: ${priceLabel(plan)}${plan && plan.perDay ? ' (members choose the days)' : ''}\n` +
       (plan ? `Test price (admins): ${plan.testPrice}⭐\n` : '') +
+      (plan && plan.description ? `Description: ${escapeHtml(plan.description)}\n` : '') +
       `Status: ${channel.active ? 'Active 🟢' : 'Inactive 🔴'}`,
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
           [btnPrimary('🔍 Check bot permissions', `admin_ch_check_${channel.id}`)],
           ...(plan ? [
+            [btnPrimary(plan.description ? '📝 Edit Description' : '📝 Add Description', `admin_ch_desc_${channel.id}`)],
             [btnPrimary(plan.perDay ? '✏️ Edit Price per Day' : '✏️ Edit Price', `admin_plan_edit_price_${plan.id}`)],
             [btnPrimary('🧪 Edit Test Price', `admin_plan_edit_testprice_${plan.id}`)],
             ...(plan.perDay ? [] : [[
@@ -86,6 +96,25 @@ function register(bot) {
           [btnDanger('🗑 Delete', `admin_ch_delete_${channel.id}`)],
           [Markup.button.callback('⬅️ Back', 'admin_channels')]
         ])
+      }
+    );
+  });
+
+  bot.action(/^admin_ch_desc_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx, 'manage_channels')) return;
+    const channel = channelsDb.getById(ctx.match[1]);
+    if (!channel) return ctx.reply('Channel not found.');
+    const plan = plansDb.getSingleForChannel(channel.id);
+    if (!plan) return ctx.reply('This channel has no plan yet, so there is nothing to describe.');
+    setState(ctx.from.id, 'admin_ch_edit_desc', { channelId: channel.id });
+    await ctx.reply(
+      `📝 Send a short description of what is inside <b>${escapeHtml(channel.title)}</b> (max ${MAX_DESC} characters).\n` +
+      'Members will see it when they tap the channel.' +
+      (plan.description ? '\n\nSend <code>-</code> to remove the current description.' : ''),
+      {
+        parse_mode: 'HTML',
+        ...Markup.inlineKeyboard([[Markup.button.callback('Cancel', `admin_ch_${channel.id}`)]])
       }
     );
   });
@@ -179,6 +208,26 @@ function register(bot) {
       return ctx.reply('Send the TEST price in Stars ⭐ for admins (a flat price for any number of days, e.g. 1):');
     }
 
+    if (state.step === 'admin_ch_edit_desc') {
+      if (!requirePerm(ctx, 'manage_channels')) return next();
+      const channel = channelsDb.getById(state.data.channelId);
+      const plan = channel && plansDb.getSingleForChannel(channel.id);
+      if (!plan) { clearState(ctx.from.id); return ctx.reply('Channel not found.'); }
+      const raw = ctx.message.text.trim();
+      const description = raw === '-' ? '' : cleanDescription(raw);
+      if (raw !== '-' && !description) return ctx.reply('Please send some text, or - to remove the description.');
+      plansDb.update(plan.id, { description });
+      clearState(ctx.from.id);
+      auditDb.add(ctx.from.id, 'channel', `${channel.title} description ${description ? 'updated' : 'removed'}`);
+      return ctx.reply(
+        description ? `✅ Description saved:\n\n${escapeHtml(description)}` : '✅ Description removed.',
+        {
+          parse_mode: 'HTML',
+          ...Markup.inlineKeyboard([[Markup.button.callback('⬅️ Back', `admin_ch_${channel.id}`)]])
+        }
+      );
+    }
+
     if (state.step === 'admin_add_channel_testprice') {
       const testPrice = parseInt(ctx.message.text.trim(), 10);
       clearState(ctx.from.id);
@@ -199,7 +248,10 @@ function register(bot) {
         createdAt: new Date().toISOString(), createdBy: ctx.from.id
       });
       auditDb.add(ctx.from.id, 'channel', `added ${channel.title} (${channel.chatId}) ${state.data.price}⭐/day`);
-      return ctx.reply(`✅ Channel added: ${channel.title} (${state.data.price}⭐ per day / test ${testPrice}⭐). Members choose the number of days.`);
+      return ctx.reply(
+        `✅ Channel added: ${channel.title} (${state.data.price}⭐ per day / test ${testPrice}⭐). Members choose the number of days.`,
+        Markup.inlineKeyboard([[btnPrimary('📝 Add Description', `admin_ch_desc_${channel.id}`)]])
+      );
     }
 
     return next();
