@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+* **Wallet recharge now goes through payment channels.** The Stars invoice in the bot chat is gone. The user picks an amount, the bot makes a 1-month Stars subscription invite link for exactly that amount in a payment channel, and the wallet is credited when Telegram reports the join through that link. The Stars land in the channel's own balance (withdraw them there), not in the bot. Recharge bonus, referral reward and receipt work as before.
+* **Admin -> 💳 Payment Channels:** add (chat ID or a forwarded post, bot permissions are checked), activate/deactivate, check permissions, remove. A payment channel cannot also be a selling channel.
+* One user can hold one subscription per channel, so add several payment channels if people top up more than once a month. Telegram renews the subscription every 30 days without telling the bot; a background check credits the next month only if the user is still in the channel (`CHANNEL_SUB_CHECK_INTERVAL_MINUTES`, default 30; `CHANNEL_SUB_GRACE_HOURS`, default 6).
+* Recharge is unavailable until at least one active payment channel exists. Old invoices that were already sent can still be paid and are credited as before.
+* Wallet transactions of this kind are labelled "Channel recharge"; the revenue report shows them on their own line; backups include the new tables (`channelpay.json`).
+* Refunds do not apply to these payments (the Stars are not in the bot).
+
 ## 1.3.0
 * **Members choose the number of days.** New channels, single plans and bundles are priced per day: the admin sets one price per day (no length), the member taps "Choose days", types a number from 1 to 365, sees the total and confirms. Coupons, renewal discount, admin test price (flat), auto-renew (same days as bought) and the extend-on-repeat-purchase behaviour all work with it.
 * **One place to buy.** The separate "Channels" menu is gone: Plans shows channels and bundles in a single list (buttons from older messages still work). Every channel is sold through its own plan that is created when the channel is added, so coupons, renewal discount, extend-on-repeat and auto-renew work for every channel. The admin prices a channel once (Channels screen); "Plans" now only lists bundles and older custom plans, and the single-channel plan wizard is removed. `src/handlers/channels.js` was deleted.
