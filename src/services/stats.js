@@ -22,6 +22,7 @@ const WALLET_REFUND_TYPES = new Set(['refund', 'plan_purchase_refund']);
 //  starsRefunded   Stars returned to payers via Telegram (refund ledger,
 //                  kind "stars", completed), by refund date.
 //  starsNet        starsGross - starsRefunded (cash-flow view for the period).
+//  channelCredited  Wallet credit from payment-channel subscriptions. The Stars sit in the channel's balance.
 //  upiCredited     Wallet credit from approved UPI payments. NOT Stars revenue.
 //  bonusGiven /    Wallet credits the shop gave away. Not revenue.
 //  referralPaid
@@ -72,7 +73,7 @@ function summary(days, now = new Date()) {
 
   const out = {
     starsGross: 0, starsCount: 0, starsRefunded: 0, starsRefundCount: 0, starsNet: 0,
-    upiCredited: 0, upiCount: 0, bonusGiven: 0, referralPaid: 0,
+    channelCredited: 0, channelCount: 0, upiCredited: 0, upiCount: 0, bonusGiven: 0, referralPaid: 0,
     planSales: 0, newPurchases: 0, renewals: 0, walletRefunds: 0, planSalesNet: 0,
     newUsers: 0, byPlan: new Map(), byChannel: new Map(), byDay: new Map()
   };
@@ -96,7 +97,9 @@ function summary(days, now = new Date()) {
 
   for (const x of walletsDb.listTxnsSince(since)) {
     if (!inRange(x.date)) continue;
-    if (x.type === 'upi_recharge') {
+    if (x.type === 'channel_recharge') {
+      out.channelCredited += x.amount; out.channelCount += 1;
+    } else if (x.type === 'upi_recharge') {
       out.upiCredited += x.amount; out.upiCount += 1;
     } else if (x.type === 'bonus') {
       out.bonusGiven += x.amount;

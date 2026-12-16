@@ -37,7 +37,7 @@ async function maybeRewardReferrer(telegram, userId) {
 // and the wallet already holds that charge, no second credit is made. This is
 // what lets the payment reconciler safely "finish" a payment after a crash.
 async function creditRecharge(telegram, userId, stars, { type = 'recharge', meta = {} } = {}) {
-  const chargeId = meta.telegramPaymentChargeId;
+  const chargeId = meta.telegramPaymentChargeId || meta.channelPayKey;
   const already = chargeId ? walletsDb.findByChargeId(userId, chargeId) : null;
 
   let wallet;
