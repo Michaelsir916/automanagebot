@@ -1,65 +1,52 @@
-const { q } = require('./sqlite');
+const { Markup } = require('telegraf');
+const adminsDb = require('../../db/admins');
+const ticketsDb = require('../../db/tickets');
+const auditDb = require('../../db/audit');
+const usersDb = require('../../db/users');
+const { btn, btnPrimary, btnSuccess } = require('../../utils/keyboards');
+const { escapeHtml, fmtDate } = require('../../utils/format');
+const { sendToUser } = require('../../utils/notify');
+const { t } = require('../../utils/i18n');
 
-const parse = row => (row ? JSON.parse(row.data) : null);
-const parseAll = rows => rows.map(parse);
+function register(bot) {
+  bot.action('admin_tickets', async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'support')) return;
+    const open = ticketsDb.listOpen().sort((a, b) => a.no - b.no).slice(0, 12);
+    const rows = open.map(tk => {
+      const u = usersDb.get(tk.userId);
+      const who = (u && (u.username ? `@${u.username}` : u.firstName)) || tk.userId;
+      const preview = tk.messages[0].text.replace(/\s+/g, ' ').slice(0, 24);
+      return [btnPrimary(`#${tk.no} ${who}: ${preview}`, `admin_ticket_${tk.no}`)];
+    });
+    rows.push([btn('⬅️ Back', 'admin_members')]);
+    await ctx.reply(
+      open.length ? `🎫 <b>Open tickets</b> (${open.length})` : '🎫 No open tickets 🎉',
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) }
+    );
+  });
 
-function put(t) {
-  q(`INSERT INTO tickets(no, user_id, status, data) VALUES (?, ?, ?, ?)
-     ON CONFLICT(no) DO UPDATE SET user_id = excluded.user_id, status = excluded.status, data = excluded.data`)
-    .run(t.no, String(t.userId), t.status || null, JSON.stringify(t));
+  bot.action(/^admin_ticket_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'support')) return;
+    const tk = ticketsDb.get(ctx.match[1]);
+    if (!tk) return ctx.reply('Ticket not found.');
+    const lines = tk.messages.slice(-8).map(m => `${m.from === 'user' ? '👤' : '🛠'} <i>${fmtDate(m.at)}</i>\n${escapeHtml(m.text).slice(0, 500)}`).join('\n\n');
+    const rows = [[btnPrimary('💬 Reply', `contact_${tk.userId}`), btnPrimary('👤 User', `admin_u_${tk.userId}`)]];
+    if (tk.status === 'open') rows.push([btnSuccess(`✅ Close #${tk.no}`, `ticket_close_${tk.no}`)]);
+    rows.push([btn('⬅️ Back', 'admin_tickets')]);
+    await ctx.reply(`🎫 <b>Ticket #${tk.no}</b> (${tk.status})\nUser: <code>${tk.userId}</code>\n\n${lines}`, {
+      parse_mode: 'HTML', ...Markup.inlineKeyboard(rows)
+    });
+  });
+
+  bot.action(/^ticket_close_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'support')) return;
+    const tk = ticketsDb.close(ctx.match[1], ctx.from.id);
+    try { await ctx.editMessageReplyMarkup({ inline_keyboard: [] }); } catch (e) { /* ignore */ }
+    if (!tk) return ctx.replyNew('Ticket already closed or not found.');
+    auditDb.add(ctx.from.id, 'ticket_close', `#${tk.no}`);
+    await sendToUser(ctx.telegram, tk.userId, t(tk.userId, 'ticket_closed', { no: tk.no }));
+    await ctx.replyNew(`✅ Ticket #${tk.no} closed and the user was notified.`);
+  });
 }
 
-function get(no) {
-  return parse(q('SELECT data FROM tickets WHERE no = ?').get(Number(no)));
-}
-
-function getOpenByUser(userId) {
-  return parse(q("SELECT data FROM tickets WHERE user_id = ? AND status = 'open' ORDER BY no LIMIT 1").get(String(userId)));
-}
-
-function open(userId, text) {
-  const now = new Date().toISOString();
-  const t = {
-    no: q('SELECT COALESCE(MAX(no), 0) + 1 AS next FROM tickets').get().next,
-    userId: String(userId), status: 'open', createdAt: now, closedAt: null, closedBy: null,
-    messages: [{ from: 'user', text: String(text).slice(0, 2000), at: now }]
-  };
-  put(t);
-  return t;
-}
-
-function addMessage(no, from, text) {
-  const t = get(no);
-  if (!t) return null;
-  t.messages.push({ from, text: String(text).slice(0, 2000), at: new Date().toISOString() });
-  put(t);
-  return t;
-}
-
-function close(no, adminId) {
-  const t = get(no);
-  if (!t || t.status === 'closed') return null;
-  t.status = 'closed';
-  t.closedAt = new Date().toISOString();
-  t.closedBy = String(adminId);
-  put(t);
-  return t;
-}
-
-function listOpen() {
-  return parseAll(q("SELECT data FROM tickets WHERE status = 'open' ORDER BY no").all());
-}
-
-function importLegacy(data) {
-  q('DELETE FROM tickets').run();
-  for (const t of Object.values(data.tickets || {})) put(t);
-}
-
-function exportLegacy() {
-  const tickets = {};
-  let seq = 0;
-  q('SELECT no, data FROM tickets ORDER BY no').all().forEach(r => { tickets[String(r.no)] = JSON.parse(r.data); seq = r.no; });
-  return { seq, tickets };
-}
-
-module.exports = { getOpenByUser, open, addMessage, close, get, listOpen, importLegacy, exportLegacy };
+module.exports = { register };

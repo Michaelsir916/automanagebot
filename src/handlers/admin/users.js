@@ -1,157 +1,161 @@
-const { q } = require('./sqlite');
+const { Markup } = require('telegraf');
+const adminsDb = require('../../db/admins');
+const usersDb = require('../../db/users');
+const walletsDb = require('../../db/wallets');
+const bansDb = require('../../db/bans');
+const subscriptionsDb = require('../../db/subscriptions');
+const plansDb = require('../../db/plans');
+const channelsDb = require('../../db/channels');
+const ticketsDb = require('../../db/tickets');
+const auditDb = require('../../db/audit');
+const { setState, getState, clearState } = require('../../state');
+const { btn, btnPrimary, btnSuccess, btnDanger } = require('../../utils/keyboards');
+const { escapeHtml, fmtDate, fmtDay, fmtNum, timeLeft } = require('../../utils/format');
 
-const WRITE_EVERY_MS = 10 * 60 * 1000;
-
-function refCodeFor(id) {
-  return 'R' + Number(id).toString(36).toUpperCase();
-}
-
-function put(u) {
-  q(`INSERT INTO users(id, username_lc, referral_code, referred_by, data) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET username_lc = excluded.username_lc,
-       referral_code = excluded.referral_code, referred_by = excluded.referred_by, data = excluded.data`)
-    .run(String(u.id), (u.username || '').toLowerCase(), u.referralCode || null, u.referredBy || null, JSON.stringify(u));
-}
-
-const parse = row => (row ? JSON.parse(row.data) : null);
-
-function get(userId) {
-  return parse(q('SELECT data FROM users WHERE id = ?').get(String(userId)));
-}
-
-// Called on every update: writes only when something changed, and refreshes
-// lastSeen at most once per 10 minutes.
-function touch(from) {
-  if (!from || from.is_bot) return null;
-  const now = Date.now();
-  let u = get(from.id);
-
-  if (!u) {
-    const iso = new Date(now).toISOString();
-    u = {
-      id: String(from.id),
-      username: from.username || '',
-      firstName: from.first_name || '',
-      lastName: from.last_name || '',
-      lang: 'ml',
-      joinedAt: iso,
-      lastSeen: iso,
-      referralCode: refCodeFor(from.id),
-      referredBy: null,
-      referralRewarded: false,
-      blocked: false
-    };
-    put(u);
-    return u;
+function resolveUser(query) {
+  const q = String(query).trim();
+  if (/^\d{4,}$/.test(q)) {
+    const u = usersDb.get(q);
+    if (u) return u;
+    // Known only through a wallet (e.g. very old user) - synthesize a card.
+    if (walletsDb.listAll().some(w => w.userId === q)) return { id: q, firstName: '', username: '', joinedAt: null, lastSeen: null, lang: '-' };
+    return null;
   }
-
-  let changed = false;
-  const un = from.username || '';
-  const fn = from.first_name || '';
-  if (u.username !== un || u.firstName !== fn) {
-    u.username = un; u.firstName = fn; u.lastName = from.last_name || '';
-    changed = true;
+  if (/^@?[A-Za-z0-9_]{3,}$/.test(q)) {
+    const byName = usersDb.findByUsername(q);
+    if (byName) return byName;
+    return usersDb.findByReferralCode(q);
   }
-  if (u.blocked) { u.blocked = false; changed = true; }
-  if (!(now - Date.parse(u.lastSeen) <= WRITE_EVERY_MS)) {
-    u.lastSeen = new Date(now).toISOString();
-    changed = true;
+  return null;
+}
+
+function userCard(u) {
+  const now = new Date();
+  const wallet = walletsDb.getWallet(u.id);
+  const recharged = wallet.transactions.filter(x => ['recharge', 'upi_recharge', 'channel_recharge'].includes(x.type)).reduce((s, x) => s + x.amount, 0);
+  const spent = wallet.transactions.filter(x => ['plan_purchase', 'channel_unlock', 'plan_renew', 'plan_auto_renew'].includes(x.type)).reduce((s, x) => s - x.amount, 0);
+
+  const groups = new Map();
+  subscriptionsDb.listByUser(u.id).filter(s => s.status === 'active' && new Date(s.expiresAt) > now)
+    .forEach(s => { if (!groups.has(s.groupId)) groups.set(s.groupId, s); });
+  const subLines = Array.from(groups.values()).map(s => {
+    const plan = s.planId ? plansDb.getById(s.planId) : null;
+    const ch = channelsDb.getById(s.channelId);
+    return `• ${escapeHtml(plan ? plan.title : (ch ? ch.title : '?'))} — ${timeLeft(s.expiresAt, now)} left${s.autoRenew ? ' 🔁' : ''}`;
+  });
+
+  const ban = bansDb.isBanned(u.id) ? bansDb.list().find(b => b.id === String(u.id)) : null;
+  const refs = usersDb.listReferrals(u.id);
+  const openTicket = ticketsDb.getOpenByUser(u.id);
+
+  const name = escapeHtml([u.firstName, u.lastName].filter(Boolean).join(' ') || '(no name)');
+  return (
+    `👤 <b>${name}</b>${u.username ? ` @${escapeHtml(u.username)}` : ''}\n` +
+    `🆔 <code>${u.id}</code> · 🌐 ${u.lang || '-'}\n` +
+    `📅 Joined: ${u.joinedAt ? fmtDay(u.joinedAt) : '-'} · Last seen: ${u.lastSeen ? fmtDate(u.lastSeen) : '-'}\n\n` +
+    `💰 Balance: <b>${fmtNum(wallet.balance)}⭐</b>\n` +
+    `➕ Recharged: ${fmtNum(recharged)}⭐ · 🛒 Spent: ${fmtNum(spent)}⭐\n` +
+    `👥 Referred: ${refs.length}${u.referredBy ? ` · Invited by <code>${u.referredBy}</code>` : ''}\n` +
+    (ban ? `🚫 <b>BANNED</b>: ${escapeHtml(ban.reason || '')}\n` : '') +
+    (openTicket ? `🎫 Open ticket #${openTicket.no}\n` : '') +
+    `\n📜 <b>Active subscriptions</b>\n${subLines.length ? subLines.join('\n') : '—'}`
+  );
+}
+
+function userKeyboard(adminId, u) {
+  const rows = [[btnPrimary('💬 Message', `contact_${u.id}`), btnPrimary('🧾 History', `admin_uhist_${u.id}`)]];
+  const r2 = [];
+  if (adminsDb.hasPermission(adminId, 'wallet_adjust')) r2.push(btnPrimary('💳 Adjust Balance', `admin_uadj_${u.id}`));
+  if (adminsDb.hasPermission(adminId, 'ban')) {
+    r2.push(bansDb.isBanned(u.id) ? btnSuccess('✅ Unban', `admin_uunban_${u.id}`) : btnDanger('🚫 Ban', `admin_uban_${u.id}`));
   }
-  if (changed) put(u);
-  return u;
+  if (r2.length) rows.push(r2);
+  rows.push([btn('⬅️ Back', 'admin_members'), btn('🏠 Admin', 'admin_back')]);
+  return Markup.inlineKeyboard(rows);
 }
 
-function update(userId, patch) {
-  const u = get(userId);
-  if (!u) return null;
-  const next = { ...u, ...patch };
-  put(next);
-  return next;
+async function showUser(ctx, u) {
+  return ctx.reply(userCard(u), { parse_mode: 'HTML', ...userKeyboard(ctx.from.id, u) });
 }
 
-function getLang(userId) {
-  const u = get(userId);
-  return u && u.lang ? u.lang : 'ml';
+function register(bot) {
+  bot.action('admin_user_search', async ctx => {
+    if (!adminsDb.isAdmin(ctx.from.id)) return;
+    setState(ctx.from.id, 'admin_user_search');
+    await ctx.reply(
+      '🔍 Send a Telegram ID, @username or referral code:',
+      Markup.inlineKeyboard([[btn('❌ Cancel', 'admin_members')]])
+    );
+  });
+
+  bot.on('text', async (ctx, next) => {
+    const state = getState(ctx.from.id);
+    if (!state || state.step !== 'admin_user_search' || !adminsDb.isAdmin(ctx.from.id)) return next();
+    clearState(ctx.from.id);
+    const u = resolveUser(ctx.message.text);
+    if (!u) {
+      return ctx.reply('❌ No user found. (Users appear here after they message the bot.)',
+        Markup.inlineKeyboard([[btn('🔍 Try again', 'admin_user_search'), btn('⬅️ Back', 'admin_members')]]));
+    }
+    return showUser(ctx, u);
+  });
+
+  bot.action(/^admin_u_(\d+)$/, async ctx => {
+    if (!adminsDb.isAdmin(ctx.from.id)) return;
+    const u = resolveUser(ctx.match[1]);
+    if (!u) return ctx.reply('User not found.');
+    await showUser(ctx, u);
+  });
+
+  bot.action(/^admin_uhist_(\d+)$/, async ctx => {
+    if (!adminsDb.isAdmin(ctx.from.id)) return;
+    const id = ctx.match[1];
+    const txns = walletsDb.getWallet(id).transactions.slice(-15).reverse();
+    const lines = txns.length
+      ? txns.map(x => `${x.amount >= 0 ? '+' : ''}${fmtNum(x.amount)}⭐ ${x.type} <i>${fmtDate(x.date)}</i>`).join('\n')
+      : 'No transactions.';
+    await ctx.reply(`🧾 <b>Last transactions</b> — <code>${id}</code>\n\n${lines}`, {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([[btn('⬅️ Back', `admin_u_${id}`)]])
+    });
+  });
+
+  bot.action(/^admin_uadj_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'wallet_adjust')) return;
+    const id = ctx.match[1];
+    setState(ctx.from.id, 'admin_wallet_amount', { targetId: id });
+    await ctx.reply(
+      `Current balance: ${fmtNum(walletsDb.getBalance(id))}⭐\n\nSend the amount to adjust by (negative to deduct, e.g. -50):`,
+      Markup.inlineKeyboard([[btn('❌ Cancel', `admin_u_${id}`)]])
+    );
+  });
+
+  bot.action(/^admin_uban_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
+    const id = ctx.match[1];
+    if (adminsDb.isAdmin(id)) return ctx.reply('❌ You cannot ban an admin.');
+    await ctx.reply(
+      `🚫 Ban user <code>${id}</code>? They will not be able to buy or recharge.`,
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard([[btnDanger('Yes, ban', `admin_ubanyes_${id}`), btnPrimary('Cancel', `admin_u_${id}`)]]) }
+    );
+  });
+
+  bot.action(/^admin_ubanyes_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
+    const id = ctx.match[1];
+    if (adminsDb.isAdmin(id)) return ctx.reply('❌ You cannot ban an admin.');
+    bansDb.ban(id, 'banned by admin', ctx.from.id);
+    auditDb.add(ctx.from.id, 'ban', `user ${id}`);
+    await showUser(ctx, resolveUser(id));
+  });
+
+  bot.action(/^admin_uunban_(\d+)$/, async ctx => {
+    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
+    const id = ctx.match[1];
+    bansDb.unban(id);
+    auditDb.add(ctx.from.id, 'unban', `user ${id}`);
+    await showUser(ctx, resolveUser(id));
+  });
 }
 
-function setLang(userId, lang) {
-  return update(userId, { lang });
-}
-
-function markBlocked(userId) {
-  return update(userId, { blocked: true });
-}
-
-function list() {
-  return q('SELECT data FROM users ORDER BY rowid').all().map(parse);
-}
-
-function count() {
-  return q('SELECT COUNT(*) AS n FROM users').get().n;
-}
-
-// joinedAt timestamps of users who joined at or after `since` (ISO), or of everyone when null.
-function joinedSince(since) {
-  const rows = since
-    ? q("SELECT json_extract(data, '$.joinedAt') AS at FROM users WHERE json_extract(data, '$.joinedAt') >= ?").all(since)
-    : q("SELECT json_extract(data, '$.joinedAt') AS at FROM users").all();
-  return rows.map(r => r.at);
-}
-
-// [[referrerId, rewardedReferrals], ...] best first.
-function topReferrers(limit) {
-  return q(`SELECT referred_by AS id, COUNT(*) AS n FROM users
-            WHERE referred_by IS NOT NULL AND json_extract(data, '$.referralRewarded') = 1
-            GROUP BY referred_by ORDER BY n DESC, MIN(rowid) LIMIT ?`).all(limit).map(r => [r.id, r.n]);
-}
-
-function findByUsername(username) {
-  return parse(q('SELECT data FROM users WHERE username_lc = ? LIMIT 1').get(String(username).replace(/^@/, '').toLowerCase()));
-}
-
-function findByReferralCode(code) {
-  return parse(q('SELECT data FROM users WHERE referral_code = ? LIMIT 1').get(String(code).toUpperCase()));
-}
-
-// Attach a referrer once, and only if the new user has no referrer yet and
-// is not referring themselves.
-function setReferrer(userId, referrerId) {
-  if (String(userId) === String(referrerId)) return false;
-  const u = get(userId);
-  if (!u || u.referredBy) return false;
-  if (!get(referrerId)) return false;
-  update(userId, { referredBy: String(referrerId) });
-  return true;
-}
-
-function listReferrals(referrerId) {
-  return q('SELECT data FROM users WHERE referred_by = ? ORDER BY rowid').all(String(referrerId)).map(parse);
-}
-
-function hasUsedTrial(userId, planId) {
-  const u = get(userId);
-  return !!(u && (u.trials || []).includes(planId));
-}
-
-function markTrialUsed(userId, planId) {
-  const u = get(userId);
-  if (!u) return null;
-  return update(userId, { trials: Array.from(new Set([...(u.trials || []), planId])) });
-}
-
-function importLegacy(data) {
-  q('DELETE FROM users').run();
-  for (const [id, u] of Object.entries(data.users || {})) put({ ...u, id: u.id || id });
-}
-
-function exportLegacy() {
-  const users = {};
-  list().forEach(u => { users[u.id] = u; });
-  return { users };
-}
-
-module.exports = {
-  importLegacy, exportLegacy, hasUsedTrial, markTrialUsed,
-  touch, get, update, getLang, setLang, markBlocked, list, count, joinedSince, topReferrers,
-  findByUsername, findByReferralCode, setReferrer, listReferrals, refCodeFor
-};
+module.exports = { register, resolveUser, userCard };

@@ -13,6 +13,8 @@ function adminMenuKeyboard(userId) {
   if (has('view_stats')) r1.push(btnPrimary('👣 Member Log', 'admin_memberlog'));
   if (r1.length) rows.push(r1);
 
+  if (has('manage_channels')) rows.push([btnPrimary('💳 Payment Channels', 'admin_paych')]);
+
   const r2 = [];
   if (has('manage_plans')) r2.push(btnPrimary('🎟 Plans', 'admin_plans'));
   if (has('generate_link')) r2.push(btnPrimary('🔗 Manual Link', 'admin_manual_link'));

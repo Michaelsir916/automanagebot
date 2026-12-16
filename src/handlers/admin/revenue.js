@@ -27,6 +27,7 @@ function register(bot) {
       `🛒 <b>Plan sales (wallet)</b>\n` +
       `Sold: <b>${fmtNum(s.planSales)}⭐</b> (${s.newPurchases} new · ${s.renewals} renewals)\n` +
       `Credited back: ${fmtNum(s.walletRefunds)}⭐ · Net: <b>${fmtNum(s.planSalesNet)}⭐</b>\n\n` +
+      `📺 Channel top-ups: ${fmtNum(s.channelCredited)}⭐ (${s.channelCount}) <i>- Stars are in the payment channel(s)</i>\n` +
       `🇮🇳 UPI credited: ${fmtNum(s.upiCredited)}⭐ (${s.upiCount}) <i>- not Stars revenue</i>\n` +
       `🎁 Bonus given: ${fmtNum(s.bonusGiven)}⭐ · Referral paid: ${fmtNum(s.referralPaid)}⭐\n` +
       `🆕 New users: ${s.newUsers}\n`;

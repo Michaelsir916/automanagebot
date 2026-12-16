@@ -1,97 +1,147 @@
-const { q } = require('./sqlite');
+const { Markup } = require('telegraf');
+const adminsDb = require('../../db/admins');
+const couponsDb = require('../../db/coupons');
+const auditDb = require('../../db/audit');
+const { setState, getState, clearState } = require('../../state');
+const { btn, btnPrimary, btnSuccess, btnDanger } = require('../../utils/keyboards');
+const { escapeHtml, fmtDay } = require('../../utils/format');
 
-// coupon: {
-//   code, type: 'percent'|'flat', value,
-//   maxUses (0 = unlimited), used, usedBy: [userId...],
-//   expiresAt (ISO | null), userId (restrict to one user | null),
-//   planIds ([] = any plan), active, createdAt, createdBy, source
-// }
-const parse = row => (row ? JSON.parse(row.data) : null);
+const CODE_RE = /^[A-Z0-9_-]{3,24}$/;
 
-function put(c) {
-  q('INSERT INTO coupons(code, data) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET data = excluded.data').run(c.code, JSON.stringify(c));
+function describe(c) {
+  const off = c.type === 'percent' ? `${c.value}%` : `${c.value}⭐`;
+  const state = !c.active ? '⏸ paused'
+    : (c.expiresAt && new Date(c.expiresAt) <= new Date()) ? '⌛ expired'
+    : (c.maxUses > 0 && c.used >= c.maxUses) ? '🈵 used up' : '🟢 active';
+  return { off, state };
 }
 
-function norm(code) { return String(code || '').trim().toUpperCase(); }
+function register(bot) {
+  const guard = ctx => adminsDb.hasPermission(ctx.from.id, 'manage_plans');
+  const back = Markup.inlineKeyboard([[btn('⬅️ Coupons', 'admin_coupons')]]);
 
-function get(code) { return parse(q('SELECT data FROM coupons WHERE code = ?').get(norm(code))); }
-function list() { return q('SELECT data FROM coupons ORDER BY rowid').all().map(parse); }
+  bot.action('admin_coupons', async ctx => {
+    if (!guard(ctx)) return;
+    clearState(ctx.from.id);
+    const all = couponsDb.list().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const manual = all.filter(c => c.source !== 'winback');
+    const winback = all.filter(c => c.source === 'winback');
+    const rows = [[btnSuccess('➕ New Coupon', 'cp_new')]];
+    manual.slice(0, 10).forEach(c => {
+      const { off, state } = describe(c);
+      rows.push([btnPrimary(`${c.code} · ${off} · ${state}`, `admin_cp_${c.code}`)]);
+    });
+    rows.push([btn('⬅️ Back', 'admin_back')]);
+    await ctx.reply(
+      `🎟 <b>Coupons</b>\n\nManual: ${manual.length} · Auto win-back: ${winback.length} ` +
+      `(${winback.filter(c => c.used > 0).length} redeemed)` +
+      (manual.length > 10 ? `\nShowing the newest 10.` : ''),
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) }
+    );
+  });
 
-function create({ code, type, value, maxUses = 0, expiresAt = null, userId = null, planIds = [], createdBy = null, source = 'admin' }) {
-  const c = norm(code);
-  if (!c) throw new Error('empty code');
-  if (get(c)) throw new Error('exists');
-  const coupon = {
-    code: c, type, value: Number(value), maxUses: Number(maxUses) || 0,
-    used: 0, usedBy: [], expiresAt, userId: userId ? String(userId) : null,
-    planIds, active: true, createdAt: new Date().toISOString(), createdBy, source
-  };
-  put(coupon);
-  return coupon;
+  bot.action(/^admin_cp_([A-Z0-9_-]+)$/, async ctx => {
+    if (!guard(ctx)) return;
+    const c = couponsDb.get(ctx.match[1]);
+    if (!c) return ctx.reply('Coupon not found.', back);
+    const { off, state } = describe(c);
+    await ctx.reply(
+      `🎟 <b>${escapeHtml(c.code)}</b> — ${off} off\nStatus: ${state}\n` +
+      `Used: ${c.used}${c.maxUses ? `/${c.maxUses}` : ' (unlimited)'}\n` +
+      `Expires: ${c.expiresAt ? fmtDay(c.expiresAt) : 'never'}\n` +
+      `One user only: ${c.userId || 'no'}\nCreated: ${fmtDay(c.createdAt)}`,
+      {
+        parse_mode: 'HTML',
+        ...Markup.inlineKeyboard([
+          [(c.active ? btn : btnSuccess)(c.active ? '⏸ Pause' : '▶️ Resume', `cp_tog_${c.code}`), btnDanger('🗑 Delete', `cp_del_${c.code}`)],
+          [btn('⬅️ Coupons', 'admin_coupons')]
+        ])
+      }
+    );
+  });
+
+  bot.action(/^cp_tog_([A-Z0-9_-]+)$/, async ctx => {
+    if (!guard(ctx)) return;
+    const c = couponsDb.get(ctx.match[1]);
+    if (!c) return ctx.reply('Coupon not found.', back);
+    couponsDb.setActive(c.code, !c.active);
+    auditDb.add(ctx.from.id, 'coupon', `${c.code} ${c.active ? 'paused' : 'resumed'}`);
+    await ctx.reply(`${c.active ? '⏸ Paused' : '▶️ Resumed'} ${c.code}.`, back);
+  });
+
+  bot.action(/^cp_del_([A-Z0-9_-]+)$/, async ctx => {
+    if (!guard(ctx)) return;
+    couponsDb.remove(ctx.match[1]);
+    auditDb.add(ctx.from.id, 'coupon', `${ctx.match[1]} deleted`);
+    await ctx.reply(`🗑 Deleted ${ctx.match[1]}.`, back);
+  });
+
+  // ---- create wizard: type -> value -> max uses -> valid days -> code ----
+  bot.action('cp_new', async ctx => {
+    if (!guard(ctx)) return;
+    clearState(ctx.from.id);
+    await ctx.reply('➕ <b>New coupon</b>\n\nDiscount type?', {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([
+        [btnPrimary('％ Percent off', 'cp_type_percent'), btnPrimary('⭐ Flat ⭐ off', 'cp_type_flat')],
+        [btn('❌ Cancel', 'admin_coupons')]
+      ])
+    });
+  });
+
+  bot.action(/^cp_type_(percent|flat)$/, async ctx => {
+    if (!guard(ctx)) return;
+    const type = ctx.match[1];
+    setState(ctx.from.id, 'admin_cp_value', { type });
+    await ctx.reply(type === 'percent' ? 'Percent off? (1-100)' : 'How many ⭐ off?',
+      Markup.inlineKeyboard([[btn('❌ Cancel', 'admin_coupons')]]));
+  });
+
+  bot.on('text', async (ctx, next) => {
+    const state = getState(ctx.from.id);
+    if (!state || !state.step.startsWith('admin_cp_') || !guard(ctx)) return next();
+    const text = ctx.message.text.trim();
+    const cancel = Markup.inlineKeyboard([[btn('❌ Cancel', 'admin_coupons')]]);
+
+    if (state.step === 'admin_cp_value') {
+      const n = Number(text);
+      const max = state.data.type === 'percent' ? 100 : 100000;
+      if (!Number.isInteger(n) || n < 1 || n > max) return ctx.reply(`Send a whole number between 1 and ${max}.`);
+      setState(ctx.from.id, 'admin_cp_uses', { ...state.data, value: n });
+      return ctx.reply('How many people can use it in total? (0 = unlimited)', cancel);
+    }
+    if (state.step === 'admin_cp_uses') {
+      const n = Number(text);
+      if (!Number.isInteger(n) || n < 0 || n > 100000) return ctx.reply('Send a whole number (0 = unlimited).');
+      setState(ctx.from.id, 'admin_cp_days', { ...state.data, maxUses: n });
+      return ctx.reply('Valid for how many days? (0 = never expires)', cancel);
+    }
+    if (state.step === 'admin_cp_days') {
+      const n = Number(text);
+      if (!Number.isInteger(n) || n < 0 || n > 3650) return ctx.reply('Send a whole number of days (0 = never).');
+      setState(ctx.from.id, 'admin_cp_code', { ...state.data, days: n });
+      return ctx.reply('Coupon code? Send your own (letters/numbers, 3-24) or "-" for a random one.', cancel);
+    }
+    if (state.step === 'admin_cp_code') {
+      const code = text === '-' ? couponsDb.randomCode('OFF') : couponsDb.norm(text);
+      if (!CODE_RE.test(code)) return ctx.reply('Use only A-Z, 0-9, - and _ (3 to 24 characters).');
+      const d = state.data;
+      try {
+        const c = couponsDb.create({
+          code, type: d.type, value: d.value, maxUses: d.maxUses,
+          expiresAt: d.days ? new Date(Date.now() + d.days * 86400000).toISOString() : null,
+          createdBy: String(ctx.from.id)
+        });
+        clearState(ctx.from.id);
+        auditDb.add(ctx.from.id, 'coupon', `created ${c.code} ${d.type} ${d.value}`);
+        return ctx.reply(`✅ Created <code>${escapeHtml(c.code)}</code>\n${describe(c).off} off · ${c.maxUses ? c.maxUses + ' uses' : 'unlimited'} · ${c.expiresAt ? 'until ' + fmtDay(c.expiresAt) : 'no expiry'}`,
+          { parse_mode: 'HTML', ...back });
+      } catch (e) {
+        return ctx.reply(e.message === 'exists' ? '❌ That code already exists. Send another.' : `❌ ${e.message}`);
+      }
+    }
+    return next();
+  });
 }
 
-function remove(code) {
-  q('DELETE FROM coupons WHERE code = ?').run(norm(code));
-}
-
-function setActive(code, active) {
-  const c = get(code);
-  if (!c) return null;
-  c.active = active;
-  put(c);
-  return c;
-}
-
-// Returns { ok, reason?, coupon? }. Pure check - does NOT consume the coupon.
-function validate(code, userId, planId, now = new Date()) {
-  const c = get(code);
-  if (!c) return { ok: false, reason: 'not_found' };
-  if (!c.active) return { ok: false, reason: 'inactive' };
-  if (c.expiresAt && new Date(c.expiresAt) <= now) return { ok: false, reason: 'expired' };
-  if (c.maxUses > 0 && c.used >= c.maxUses) return { ok: false, reason: 'used_up' };
-  if (c.userId && c.userId !== String(userId)) return { ok: false, reason: 'not_yours' };
-  if (c.usedBy.includes(String(userId))) return { ok: false, reason: 'already_used' };
-  if (c.planIds.length && planId && !c.planIds.includes(planId)) return { ok: false, reason: 'wrong_plan' };
-  return { ok: true, coupon: c };
-}
-
-function discountFor(coupon, price) {
-  let off = coupon.type === 'percent'
-    ? Math.floor(price * coupon.value / 100)
-    : Math.floor(coupon.value);
-  off = Math.max(0, Math.min(off, price));
-  return off;
-}
-
-// Consume exactly once per user. Returns false if it can't be consumed
-// (e.g. two taps raced) so the caller never gives a discount twice.
-function consume(code, userId) {
-  const c = get(code);
-  if (!c) return false;
-  if (c.usedBy.includes(String(userId))) return false;
-  if (c.maxUses > 0 && c.used >= c.maxUses) return false;
-  c.used += 1;
-  c.usedBy.push(String(userId));
-  put(c);
-  return true;
-}
-
-function randomCode(prefix = 'OFF') {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let s = '';
-  for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)];
-  return `${prefix}-${s}`;
-}
-
-function importLegacy(data) {
-  q('DELETE FROM coupons').run();
-  for (const [code, c] of Object.entries(data.coupons || {})) put({ ...c, code: c.code || code });
-}
-
-function exportLegacy() {
-  const coupons = {};
-  list().forEach(c => { coupons[c.code] = c; });
-  return { coupons };
-}
-
-module.exports = { get, list, create, remove, setActive, validate, discountFor, consume, randomCode, norm, importLegacy, exportLegacy };
+module.exports = { register };
