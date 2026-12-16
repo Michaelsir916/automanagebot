@@ -13,7 +13,7 @@ function view(userId, balance) {
 
 function insertTxn(userId, t) {
   q('INSERT INTO wallet_txns(id, user_id, type, charge_id, data) VALUES (?, ?, ?, ?, ?)')
-    .run(t.id || null, userId, t.type || null, t.telegramPaymentChargeId || null, JSON.stringify(t));
+    .run(t.id || null, userId, t.type || null, t.telegramPaymentChargeId || t.channelPayKey || null, JSON.stringify(t));
 }
 
 function getBalance(userId) {

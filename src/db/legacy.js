@@ -19,7 +19,8 @@ const SOURCES = {
   'tickets.json': require('./tickets'),
   'jobs.json': require('./jobs'),
   'membership_events.json': require('./membershipEvents'),
-  'coupons.json': require('./coupons')
+  'coupons.json': require('./coupons'),
+  'channelpay.json': require('./channelPay')
 };
 const NAMES = Object.keys(SOURCES);
 

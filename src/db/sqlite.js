@@ -68,6 +68,23 @@ CREATE INDEX IF NOT EXISTS mev_update ON membership_events(update_id) WHERE upda
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 CREATE TABLE IF NOT EXISTS coupons (code TEXT PRIMARY KEY, data TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS pay_channels (
+  id TEXT PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pay_links (
+  id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+  invite_link TEXT NOT NULL, stars INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pay_links_invite ON pay_links(chat_id, invite_link);
+CREATE INDEX IF NOT EXISTS pay_links_user ON pay_links(user_id, channel_id, stars, status);
+CREATE INDEX IF NOT EXISTS pay_links_status ON pay_links(status, created_at);
+CREATE TABLE IF NOT EXISTS pay_subs (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, channel_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+  status TEXT NOT NULL, stars INTEGER NOT NULL, next_check_at TEXT, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pay_subs_user ON pay_subs(user_id, chat_id, status);
+CREATE INDEX IF NOT EXISTS pay_subs_due ON pay_subs(status, next_check_at);
+CREATE TABLE IF NOT EXISTS pay_credits (
+  key TEXT PRIMARY KEY, user_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pay_credits_status ON pay_credits(status, created_at);
 `;
 
 let db = null;
