@@ -71,6 +71,19 @@ const S = {
     invoice_label: '{amount} Stars',
     invoice_failed: '⚠️ Could not create the invoice. Please try again shortly.',
     invoice_sent: '🧾 Tap "Pay" on the invoice below to finish.',
+    chpay_unavailable: '⚠️ Stars recharge is not available right now. Please try again later or contact support.',
+    chpay_busy:
+      '⚠️ You already have a running monthly subscription in every payment channel we have, so a new one cannot be started yet.\n\n' +
+      'It ends when you cancel it in Telegram (My Stars → Subscriptions) and the paid month runs out.',
+    chpay_failed: '⚠️ Could not create the payment link. Please try again shortly.',
+    chpay_link:
+      '⭐ <b>Pay {stars} ⭐</b>\n\n' +
+      'Tap the button, confirm the subscription in Telegram, and your wallet is topped up automatically.\n\n' +
+      '🔁 This is a <b>1-month Stars subscription</b>: {stars} ⭐ is added now and again every month until you cancel it in Telegram (My Stars → Subscriptions).\n\n' +
+      '⏳ The link works for 24 hours.',
+    btn_chpay_open: '⭐ Subscribe · {stars} ⭐ / month',
+    chpay_ended: 'ℹ️ Your monthly {stars} ⭐ Stars subscription has ended. No more Stars will be added to your wallet.',
+    txn_channel_recharge: 'Channel recharge',
     receipt_recharge:
       '🧾 <b>Receipt</b>\n\n' +
       '✅ Recharge successful\n' +
