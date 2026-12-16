@@ -1,88 +1,56 @@
-const { Markup } = require('telegraf');
-const adminsDb = require('../../db/admins');
-const removedMembersDb = require('../../db/removedMembers');
-const channelsDb = require('../../db/channels');
-const { setState, getState, clearState } = require('../../state');
-const auditDb = require('../../db/audit');
-const { btnSuccess } = require('../../utils/keyboards');
-const { escapeHtml } = require('../../utils/format');
-const { paginate, pagerButtons } = require('../../utils/paginate');
+const { q } = require('./sqlite');
 
-function register(bot) {
-  const showRemoved = async (ctx, page) => {
-    const total = removedMembersDb.count();
-    if (total === 0) {
-      return ctx.reply(
-        '✅ No removed members right now.',
-        Markup.inlineKeyboard([[Markup.button.callback('⬅️ Back', 'admin_back')]])
-      );
-    }
-    const pg = paginate({ length: total }, page, 15);
-    const lines = removedMembersDb.page(15, pg.page * 15).map(r => {
-      const channel = channelsDb.getById(r.channelId);
-      const channelTitle = channel ? channel.title : r.channelId;
-      return `${r.userId} — ${escapeHtml(channelTitle)} (${escapeHtml(r.reason)}, ${new Date(r.removedAt).toLocaleDateString()})`;
-    });
-    const rows = [[btnSuccess('➖ Clear an Entry', 'admin_removed_clear')]];
-    const pager = pagerButtons('admin_removed_p_', pg.page, pg.pages);
-    if (pager.length) rows.push(pager);
-    rows.push([Markup.button.callback('⬅️ Back', 'admin_back')]);
-    await ctx.reply(
-      `🗑 <b>Removed Members</b> (${pg.total}) — page ${pg.page + 1}/${pg.pages}\n\n` +
-      `These users were removed (expired subscription, revoked access, etc.) and can't rejoin via a link until removed from this list. Paying again for the same channel clears this automatically.\n\n` +
-      lines.join('\n'),
-      { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) }
-    );
-  };
-  bot.action('admin_removed_members', async ctx => {
-    await ctx.answerCbQuery();
-    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
-    await showRemoved(ctx, 0);
-  });
-  bot.action(/^admin_removed_p_(\d+)$/, async ctx => {
-    await ctx.answerCbQuery();
-    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
-    await showRemoved(ctx, parseInt(ctx.match[1], 10));
-  });
+const parseAll = rows => rows.map(r => JSON.parse(r.data));
 
-  bot.action('admin_removed_clear', async ctx => {
-    await ctx.answerCbQuery();
-    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
-    setState(ctx.from.id, 'admin_removed_clear_user');
-    await ctx.reply('Send the Telegram user ID to clear from the removed-members list:');
-  });
-
-  bot.on('text', async (ctx, next) => {
-    const state = getState(ctx.from.id);
-    if (!state || state.step !== 'admin_removed_clear_user') return next();
-    const targetId = ctx.message.text.trim();
-    if (!/^\d+$/.test(targetId)) return ctx.reply('Invalid user ID.');
-    setState(ctx.from.id, 'admin_removed_clear_channel', { targetId });
-
-    const entries = removedMembersDb.listByUser(targetId);
-    if (entries.length === 0) {
-      clearState(ctx.from.id);
-      return ctx.reply('This user is not on the removed-members list for any channel.');
-    }
-    const rows = entries.map(r => {
-      const channel = channelsDb.getById(r.channelId);
-      const title = channel ? channel.title : r.channelId;
-      return [Markup.button.callback(title, `removed_clear_${r.channelId}_${targetId}`)];
-    });
-    return ctx.reply('Which channel should they be cleared for?', Markup.inlineKeyboard(rows));
-  });
-
-  bot.action(/removed_clear_(\S+)_(\d+)/, async ctx => {
-    await ctx.answerCbQuery();
-    if (!adminsDb.hasPermission(ctx.from.id, 'ban')) return;
-    clearState(ctx.from.id);
-    const [, channelId, userId] = ctx.match;
-    const removed = removedMembersDb.remove(channelId, userId);
-    if (removed) auditDb.add(ctx.from.id, 'removed_clear', `user ${userId} channel ${channelId}`);
-    await ctx.reply(removed
-      ? `✅ User ${userId} cleared. They can unlock and join again now.`
-      : 'That entry was already cleared.');
-  });
+function key(channelId, userId) {
+  return `${channelId}:${userId}`;
 }
 
-module.exports = { register };
+function put(k, rec) {
+  q(`INSERT INTO removed_members(key, user_id, data) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET user_id = excluded.user_id, data = excluded.data`)
+    .run(k, String(rec.userId), JSON.stringify(rec));
+}
+
+// Someone who was kicked (subscription expiry, misuse, etc.) lands here.
+// While they're on this list for a channel, a join request for that
+// channel is blocked even if the invite link itself would otherwise match -
+// they're only let back in once they're removed from this list, which
+// happens automatically the moment they buy fresh access again.
+function add(channelId, userId, reason) {
+  put(key(channelId, userId), { channelId, userId: String(userId), reason, removedAt: new Date().toISOString() });
+}
+
+function remove(channelId, userId) {
+  return q('DELETE FROM removed_members WHERE key = ?').run(key(channelId, userId)).changes > 0;
+}
+
+function isRemoved(channelId, userId) {
+  return !!q('SELECT 1 FROM removed_members WHERE key = ?').get(key(channelId, userId));
+}
+
+function count() {
+  return q('SELECT COUNT(*) AS n FROM removed_members').get().n;
+}
+
+// One page of the removed list, oldest first.
+function page(limit, offset) {
+  return parseAll(q('SELECT data FROM removed_members ORDER BY rowid LIMIT ? OFFSET ?').all(limit, offset));
+}
+
+function listByUser(userId) {
+  return parseAll(q('SELECT data FROM removed_members WHERE user_id = ? ORDER BY rowid').all(String(userId)));
+}
+
+function importLegacy(data) {
+  q('DELETE FROM removed_members').run();
+  for (const [k, rec] of Object.entries(data.removed || {})) put(k, rec);
+}
+
+function exportLegacy() {
+  const removed = {};
+  q('SELECT key, data FROM removed_members ORDER BY rowid').all().forEach(r => { removed[r.key] = JSON.parse(r.data); });
+  return { removed };
+}
+
+module.exports = { add, remove, isRemoved, count, page, listByUser, importLegacy, exportLegacy };
