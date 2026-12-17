@@ -6,21 +6,10 @@ const subscriptionsDb = require('../../db/subscriptions');
 const removedMembersDb = require('../../db/removedMembers');
 const channelsDb = require('../../db/channels');
 const access = require('../../services/access');
-const { refundStarsPayment } = require('../../services/refunds');
 const { btnDanger, btnPrimary } = require('../../utils/keyboards');
 const { escapeHtml, fmtDate } = require('../../utils/format');
 
-const CHARGE_RE = /^[A-Za-z0-9_\-=]{6,200}$/;
 const USER_RE = /^\d{1,15}$/;
-
-const MESSAGES = {
-  not_found: 'No payment with that charge ID.',
-  already_refunded: 'That payment is already refunded.',
-  not_refundable: 'That payment cannot be refunded yet (it is still being processed).',
-  insufficient_balance: null, // built dynamically
-  pending: 'Telegram did not confirm the refund (network problem). It stays pending and is retried automatically.',
-  telegram_error: 'Telegram refused the refund'
-};
 
 function register(bot) {
   // /charges <userId> - find charge IDs for a user (read-only).
@@ -36,41 +25,9 @@ function register(bot) {
     await ctx.reply(`💳 <b>Last payments of ${userId}</b>\n\n${lines.join('\n\n')}`, { parse_mode: 'HTML' });
   });
 
-  // /refund <chargeId> - ask for confirmation first.
-  bot.command('refund', async ctx => {
-    if (!adminsDb.hasPermission(ctx.from.id, 'refund')) return;
-    const chargeId = (ctx.message.text.split(/\s+/)[1] || '').trim();
-    if (!CHARGE_RE.test(chargeId)) return ctx.reply('Usage: /refund <chargeId>\nFind charge IDs with /charges <userId>.');
-    const p = paymentsDb.getByCharge(chargeId);
-    if (!p) return ctx.reply(MESSAGES.not_found);
-    await ctx.reply(
-      `↩️ Refund <b>${p.stars}⭐</b> to user <code>${p.userId}</code>?\n\n` +
-      'Telegram returns the Stars to the user and the same value is taken back from their wallet. ' +
-      'If they already spent it, the refund is refused. Delivered subscriptions are not revoked (use /revoke).',
-      {
-        parse_mode: 'HTML',
-        ...Markup.inlineKeyboard([[btnDanger('Yes, refund', `refund_do_${chargeId}`), btnPrimary('Cancel', 'refund_cancel')]])
-      }
-    );
-  });
-
   bot.action('refund_cancel', async ctx => {
     await ctx.answerCbQuery();
     await ctx.reply('Cancelled.');
-  });
-
-  bot.action(/^refund_do_([A-Za-z0-9_\-=]{6,200})$/, async ctx => {
-    await ctx.answerCbQuery();
-    if (!adminsDb.hasPermission(ctx.from.id, 'refund')) return;
-    const res = await refundStarsPayment(ctx.telegram, ctx.match[1], { adminId: ctx.from.id, reason: 'admin refund' });
-    if (res.ok) return ctx.reply(`✅ Refunded ${res.stars}⭐ to user ${res.userId}.`);
-    if (res.code === 'insufficient_balance') {
-      return ctx.reply(
-        `❌ The wallet holds ${res.balance}⭐ but ${res.needed}⭐ must be taken back.\n` +
-        'Revoke their access or adjust the wallet deliberately, then try again.'
-      );
-    }
-    return ctx.reply(`❌ ${MESSAGES[res.code] || res.code}${res.detail ? `\n${String(res.detail).slice(0, 200)}` : ''}`);
   });
 
   // /revoke <userId> - end all active access right now (queued, retried, audited).
