@@ -7,7 +7,7 @@ const { setState, getState, clearState } = require('../state');
 const { btn, btnPrimary, btnSuccess, btnDanger, navRow, grid } = require('../utils/keyboards');
 const { t, hasKey } = require('../utils/i18n');
 const { fmtDate, fmtNum, escapeHtml } = require('../utils/format');
-const { MAX_STARS_PER_INVOICE, preCheckoutDecision, processSuccessfulPayment } = require('../services/payments');
+const { MAX_STARS_PER_INVOICE, CURRENCY, buildPayload, preCheckoutDecision, processSuccessfulPayment } = require('../services/payments');
 const { createRechargeLink } = require('../services/channelPayments');
 const { sendToUser } = require('../utils/notify');
 
@@ -50,6 +50,36 @@ async function sendChannelPayLink(ctx, amount) {
     console.error('[wallet] channel pay link failed:', err.message);
     await ctx.reply(t(userId, 'chpay_failed'), backKb);
   }
+}
+
+// Wallet top-up inside the bot: a Telegram Stars invoice. The wallet is credited
+// only after the verified successful_payment update (see the handler below).
+async function sendBotInvoice(ctx, amount) {
+  const userId = ctx.from.id;
+  const backKb = Markup.inlineKeyboard([navRow('wallet_recharge', t(userId, 'back'), t(userId, 'home'))]);
+  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_STARS_PER_INVOICE) {
+    return ctx.reply(t(userId, 'invalid_amount'), backKb);
+  }
+  try {
+    await ctx.replyWithInvoice({
+      title: 'Wallet recharge',
+      description: `Add ${amount} Stars to your wallet`,
+      payload: buildPayload(userId),
+      provider_token: '',
+      currency: CURRENCY,
+      prices: [{ label: `${amount} Stars`, amount }]
+    });
+    await ctx.reply(t(userId, 'invoice_sent'));
+  } catch (err) {
+    console.error('[wallet] invoice failed:', err.message);
+    await ctx.reply(t(userId, 'invoice_failed'), backKb);
+  }
+}
+
+// Picks the top-up method the admin has switched on (Payment Channels screen).
+async function sendRecharge(ctx, amount) {
+  if (settingsDb.get('rechargeMode') === 'bot') return sendBotInvoice(ctx, amount);
+  return sendChannelPayLink(ctx, amount);
 }
 
 function walletScreen(userId) {
@@ -138,7 +168,7 @@ function register(bot) {
 
   bot.action(/^recharge_(\d+)$/, async ctx => {
     if (bansDb.isBanned(ctx.from.id)) return ctx.reply(t(ctx.from.id, 'banned'));
-    await sendChannelPayLink(ctx, parseInt(ctx.match[1], 10));
+    await sendRecharge(ctx, parseInt(ctx.match[1], 10));
   });
 
   // ---------- History ----------
@@ -202,7 +232,7 @@ function register(bot) {
         return ctx.reply(t(userId, 'invalid_amount'));
       }
       clearState(userId);
-      return sendChannelPayLink(ctx, amount);
+      return sendRecharge(ctx, amount);
     }
 
     if (state.step === 'awaiting_gift_user') {
