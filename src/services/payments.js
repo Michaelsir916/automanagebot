@@ -79,7 +79,7 @@ async function processSuccessfulPayment(telegram, fromId, payment, deps = {}) {
 
   if (!v.ok) {
     // Money was taken but the invoice does not match what we issued. Do not
-    // credit; keep a permanent record and tell the admins so they can refund.
+    // credit; keep a permanent record and tell the admins.
     const { created } = paymentsDb.begin({
       chargeId, providerChargeId: payment.provider_payment_charge_id, userId: fromId,
       stars: Number(payment.total_amount) || 0, currency: String(payment.currency || ''),
@@ -88,8 +88,7 @@ async function processSuccessfulPayment(telegram, fromId, payment, deps = {}) {
     if (created) {
       await notify(telegram,
         `🚨 <b>Payment REJECTED (not credited)</b>\n\nReason: ${escapeHtml(v.reason)}\nUser: <code>${escapeHtml(fromId)}</code>\n` +
-        `Amount: ${escapeHtml(payment.total_amount)} ${escapeHtml(payment.currency)}\nCharge ID: <code>${escapeHtml(chargeId)}</code>\n\n` +
-        `Refund with <code>/refund ${escapeHtml(chargeId)}</code> if appropriate.`);
+        `Amount: ${escapeHtml(payment.total_amount)} ${escapeHtml(payment.currency)}\nCharge ID: <code>${escapeHtml(chargeId)}</code>`);
     }
     return { status: 'rejected', reason: v.reason };
   }
