@@ -8,6 +8,9 @@ const FILE = path.join(DATA_DIR, 'settings.json');
 // without editing code or restarting.
 const DEFAULTS = {
   maintenance: false,
+  // Where wallet top-ups are paid: 'channel' (Stars subscription to a payment
+  // channel) or 'bot' (Stars invoice inside the bot). Admin switch in Payment Channels.
+  rechargeMode: 'channel',
   maintenanceMessage: '🛠 We are updating the bot. Please try again in a few minutes.',
   // Recharge packages: stars -> bonus percent
   rechargePackages: [
