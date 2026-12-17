@@ -1,5 +1,6 @@
 const { Markup } = require('telegraf');
 const payDb = require('../../db/channelPay');
+const settingsDb = require('../../db/settings');
 const adminsDb = require('../../db/admins');
 const auditDb = require('../../db/audit');
 const channelPayments = require('../../services/channelPayments');
@@ -33,9 +34,13 @@ function register(bot) {
   bot.action('admin_paych', async ctx => {
     await ctx.answerCbQuery();
     if (!can(ctx)) return;
-    const rows = payDb.listChannels().map(c => [
+    const botOnly = settingsDb.get('rechargeMode') === 'bot';
+    const rows = [[botOnly
+      ? btnSuccess('🤖 Top-up: Bot only · tap for Channel', 'admin_paych_mode')
+      : btnPrimary('📢 Top-up: Channel · tap for Bot only', 'admin_paych_mode')]];
+    rows.push(...payDb.listChannels().map(c => [
       btnPrimary(`${c.active ? '🟢' : '🔴'} ${c.title} · ${payDb.listActiveSubsOfChannel(c.id).length} active`, `admin_paych_${c.id}`)
-    ]);
+    ]));
     rows.push([btnSuccess('➕ Add Payment Channel', 'admin_paych_add')]);
     rows.push([Markup.button.callback('⬅️ Back', 'admin_back')]);
     await ctx.reply(
@@ -45,6 +50,19 @@ function register(bot) {
       'One user can hold one subscription per channel, so add several channels if people top up more than once a month.',
       { parse_mode: 'HTML', ...Markup.inlineKeyboard(rows) }
     );
+  });
+
+  // Master switch: where new wallet top-ups are paid.
+  bot.action('admin_paych_mode', async ctx => {
+    await ctx.answerCbQuery();
+    if (!can(ctx)) return;
+    const next = settingsDb.get('rechargeMode') === 'bot' ? 'channel' : 'bot';
+    settingsDb.set('rechargeMode', next);
+    auditDb.add(ctx.from.id, 'settings', `top-up mode set to ${next}`);
+    await ctx.reply(next === 'bot'
+      ? '🤖 Top-ups are now paid <b>in the bot</b> (Stars invoice). Payment channels are not used for new top-ups; subscriptions already running in channels are still credited and renewed.'
+      : '📢 Top-ups are now paid through the <b>payment channels</b> again.',
+    { parse_mode: 'HTML' });
   });
 
   bot.action('admin_paych_add', async ctx => {
