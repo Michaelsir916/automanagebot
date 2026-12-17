@@ -7,6 +7,8 @@ const { userTag } = require('../utils/format');
 const { errText } = require('../utils/resilience');
 const config = require('../config');
 const { contactUserButton } = require('./relayChat');
+const payDb = require('../db/channelPay');
+const channelPayments = require('../services/channelPayments');
 
 // Two jobs in one chat_member handler:
 //  1. HISTORY: every membership change in a managed channel is written to the
@@ -20,6 +22,14 @@ const { contactUserButton } = require('./relayChat');
 function register(bot) {
   bot.on('chat_member', async ctx => {
     const update = ctx.update.chat_member;
+
+    // Payment channels: a join through one of our subscription links is a
+    // wallet top-up, never an "unauthorized join". Handled by its own service.
+    if (payDb.getChannelByChatId(update.chat.id)) {
+      await channelPayments.onMemberUpdate(ctx.telegram, update);
+      return;
+    }
+
     const oldStatus = update.old_chat_member.status;
     const newStatus = update.new_chat_member.status;
 

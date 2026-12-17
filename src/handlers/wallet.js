@@ -7,7 +7,8 @@ const { setState, getState, clearState } = require('../state');
 const { btn, btnPrimary, btnSuccess, btnDanger, navRow, grid } = require('../utils/keyboards');
 const { t, hasKey } = require('../utils/i18n');
 const { fmtDate, fmtNum, escapeHtml } = require('../utils/format');
-const { MAX_STARS_PER_INVOICE, buildPayload, preCheckoutDecision, processSuccessfulPayment } = require('../services/payments');
+const { MAX_STARS_PER_INVOICE, preCheckoutDecision, processSuccessfulPayment } = require('../services/payments');
+const { createRechargeLink } = require('../services/channelPayments');
 const { sendToUser } = require('../utils/notify');
 
 const PAGE_SIZE = 8;
@@ -15,7 +16,7 @@ const PAGE_SIZE = 8;
 // History filters -> which transaction types they include
 const FILTERS = {
   all: null,
-  in: ['recharge', 'bonus', 'upi_recharge', 'referral_reward'],
+  in: ['recharge', 'bonus', 'upi_recharge', 'channel_recharge', 'referral_reward'],
   spent: ['plan_purchase', 'channel_unlock', 'plan_auto_renew', 'plan_renew'],
   gift: ['gift_sent', 'gift_received']
 };
@@ -26,26 +27,28 @@ function txnLabel(userId, type) {
   return hasKey(userId, key) ? t(userId, key) : type;
 }
 
-async function sendRechargeInvoice(ctx, amount) {
+// Wallet top-up: the user pays a 1-month Stars subscription to a payment
+// channel (see services/channelPayments.js). The wallet is credited as soon as
+// Telegram reports the join through that link.
+async function sendChannelPayLink(ctx, amount) {
   const userId = ctx.from.id;
-  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_STARS_PER_INVOICE) {
-    return ctx.replyNew
-      ? ctx.replyNew(t(userId, 'invalid_amount'))
-      : ctx.reply(t(userId, 'invalid_amount'));
-  }
+  const reply = ctx.replyNew ? ctx.replyNew.bind(ctx) : ctx.reply.bind(ctx);
+  const backKb = Markup.inlineKeyboard([navRow('wallet_recharge', t(userId, 'back'), t(userId, 'home'))]);
   try {
-    await ctx.telegram.sendInvoice(userId, {
-      title: t(userId, 'invoice_title'),
-      description: t(userId, 'invoice_desc', { amount }),
-      payload: buildPayload(userId),
-      provider_token: '', // must be empty for Telegram Stars payments
-      currency: 'XTR',
-      prices: [{ label: t(userId, 'invoice_label', { amount }), amount }]
+    const res = await createRechargeLink(ctx.telegram, userId, amount);
+    if (res.status === 'invalid') return reply(t(userId, 'invalid_amount'));
+    if (res.status === 'none') return reply(t(userId, 'chpay_unavailable'), backKb);
+    if (res.status === 'busy') return reply(t(userId, 'chpay_busy'), backKb);
+    await reply(t(userId, 'chpay_link', { stars: amount }), {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([
+        [{ text: t(userId, 'btn_chpay_open', { stars: amount }), url: res.link.inviteLink, style: 'success' }],
+        navRow('menu_wallet', t(userId, 'back'), t(userId, 'home'))
+      ])
     });
-    await ctx.reply(t(userId, 'invoice_sent'), Markup.inlineKeyboard([navRow('menu_wallet', t(userId, 'back'), t(userId, 'home'))]));
   } catch (err) {
-    console.error('[wallet] sendInvoice failed:', err.message);
-    await ctx.reply(t(userId, 'invoice_failed'), Markup.inlineKeyboard([navRow('wallet_recharge', t(userId, 'back'), t(userId, 'home'))]));
+    console.error('[wallet] channel pay link failed:', err.message);
+    await ctx.reply(t(userId, 'chpay_failed'), backKb);
   }
 }
 
@@ -135,7 +138,7 @@ function register(bot) {
 
   bot.action(/^recharge_(\d+)$/, async ctx => {
     if (bansDb.isBanned(ctx.from.id)) return ctx.reply(t(ctx.from.id, 'banned'));
-    await sendRechargeInvoice(ctx, parseInt(ctx.match[1], 10));
+    await sendChannelPayLink(ctx, parseInt(ctx.match[1], 10));
   });
 
   // ---------- History ----------
@@ -199,7 +202,7 @@ function register(bot) {
         return ctx.reply(t(userId, 'invalid_amount'));
       }
       clearState(userId);
-      return sendRechargeInvoice(ctx, amount);
+      return sendChannelPayLink(ctx, amount);
     }
 
     if (state.step === 'awaiting_gift_user') {
@@ -234,7 +237,8 @@ function register(bot) {
     return next();
   });
 
-  // ---------- Stars payments ----------
+  // ---------- Legacy bot invoices ----------
+  // Recharge no longer sends invoices, but one sent earlier can still be paid.
   // Pre-checkout only decides "may Telegram take this payment?". It never
   // credits anything; the wallet is credited only after the verified
   // successful_payment update below. Telegram requires an answer within 10s,
