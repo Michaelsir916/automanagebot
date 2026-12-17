@@ -92,6 +92,7 @@ require('./handlers/admin/audit').register(bot);
 require('./handlers/admin/settings').register(bot);
 require('./handlers/admin/coupons').register(bot);
 require('./handlers/admin/upiPending').register(bot);
+require('./handlers/admin/payChannels').register(bot);
 
 // Must be LAST: lets a user with an open support ticket keep typing.
 require('./handlers/help').registerCatchAll(bot);
