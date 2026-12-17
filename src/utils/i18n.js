@@ -284,7 +284,6 @@ const S = {
       'Problem with a ⭐ payment? Tap the button below and describe what happened. ' +
       'Please include the time of payment and the receipt ID from your wallet history.\n\n' +
       '• Stars are added to your wallet right after Telegram confirms the payment.\n' +
-      '• Refunds of Telegram Stars payments are reviewed by an admin. A refund is possible only while the ⭐ are still unspent in your wallet.\n' +
       '• Telegram support cannot help with purchases made through this bot.',
     btn_get_links: '🔗 Access links',
     links_title: '🔗 <b>Your access links</b>\n\n{lines}\n\nEach link works only for you.',
