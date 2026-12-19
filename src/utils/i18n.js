@@ -75,7 +75,7 @@ const S = {
     chpay_busy:
       '⚠️ You already have a running monthly subscription in every payment channel we have, so a new one cannot be started yet.\n\n' +
       'It ends when you cancel it in Telegram (My Stars → Subscriptions) and the paid month runs out.',
-    chpay_failed: '⚠️ Could not create the payment link. Please try again shortly.',
+    chpay_failed: '⚠️ Could not create the payment link. You have not been charged.\n\nWhat to do: try again in a minute. If it keeps failing, tap Help → Contact support.',
     chpay_link:
       '⭐ <b>Pay {stars} ⭐</b>\n\n' +
       'Tap the button, confirm the subscription in Telegram, and your wallet is topped up automatically.\n\n' +
@@ -129,6 +129,7 @@ const S = {
     plans_title: '🛒 <b>What do you want to buy?</b>\n\nPick a channel or a bundle. You choose how many days.',
     no_plans: 'Nothing is on sale right now. Please check back later.',
     btn_quick_days: '📅 {days} days',
+    btn_open_channel: '📢 Open {title}',
     btn_trial: '🎁 Free/Trial Plans',
     no_bundles: 'No bundles right now.',
     plan_card:
@@ -143,7 +144,7 @@ const S = {
     duration_choose: 'you choose ({min}–{max} days)',
     btn_choose_days: '📅 Choose days',
     btn_extend_days: '🔁 Extend — choose days',
-    ask_days: '📅 <b>How many days do you want?</b>\n\nSend a whole number from {min} to {max}.\n💵 {price} ⭐ per day',
+    ask_days: '📅 <b>How many days do you want?</b>\n\nSend a whole number from {min} to {max}.\n💵 {price} ⭐ per day\n{examples}',
     days_invalid: '❌ Please send a whole number from {min} to {max}.',
     price_discount:
       '💵 Price: <s>{base} ⭐</s>\n' +
@@ -182,7 +183,7 @@ const S = {
       'You are already in the channel, so no new link is needed.',
     receipt_purchase:
       '\n\n🧾 <b>Receipt</b>\n🔖 <code>{id}</code>\n💵 {amount} ⭐ · Balance: {balance} ⭐\n📅 {date}',
-    purchase_failed: '⚠️ Could not generate your link. The amount was returned to your wallet — please try again.',
+    purchase_failed: '⚠️ Could not generate your link, so nothing was charged: the amount is back in your wallet.\n\nWhat to do: wait a minute and tap the plan again. If it keeps failing, tap Help → Contact support and we will fix it.',
     no_channels_in_plan: '⚠️ The channels in this plan are unavailable. Contact support — you have not lost any ⭐.',
     btn_enable_auto: '🔁 Auto-Renew ON',
     btn_disable_auto: '🔁 Auto-Renew OFF',
@@ -290,7 +291,7 @@ const S = {
     links_member: '• <b>{title}</b> — you are already a member ✅',
     links_failed: '• <b>{title}</b> — could not create a link right now, try again shortly.',
     links_none: 'You have no active subscription.',
-    payment_unmatched: '⚠️ We received your payment but could not match it automatically, so it was NOT added to your wallet yet. An admin has been alerted. You can also write to us via /paysupport.',
+    payment_unmatched: '⚠️ We received your payment but could not match it automatically, so it is not in your wallet yet. Your ⭐ are safe: an admin has been alerted and will fix it.\n\nWhat to do: you do not need to pay again. Send /paysupport with your payment time and we will speed it up.',
     precheckout_rejected: '❌ This payment cannot be processed: {reason}'
   }
 };
