@@ -28,7 +28,7 @@ function priceForUser(channel, userId, days = 1) {
 async function askDays(ctx, channel) {
   const userId = ctx.from.id;
   setState(userId, 'awaiting_unlock_days', { channelId: channel.id });
-  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(channel.price) }), {
+  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(channel.price), examples: [7, 15, 30].filter(d => d >= MIN_DAYS && d <= MAX_DAYS).map(d => `${d} days = ${fmtNum(channel.price * d)}⭐`).join(' · ') }), {
     parse_mode: 'HTML',
     ...Markup.inlineKeyboard([[btn(t(userId, 'cancel'), `view_channel_${channel.id}`)]])
   });

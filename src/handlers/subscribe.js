@@ -16,6 +16,8 @@ const { btn, btnPrimary, btnSuccess, btnDanger, navRow } = require('../utils/key
 const { t } = require('../utils/i18n');
 const { escapeHtml, fmtDate, fmtNum, timeLeft } = require('../utils/format');
 const { quote, parseDays, MIN_DAYS, MAX_DAYS } = require('../services/pricing');
+const { popularPlanId } = require('../services/popularity');
+const settingsDb = require('../db/settings');
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
@@ -43,12 +45,27 @@ function planIcon(plan) {
 }
 
 // What the user would pay RIGHT NOW (renewal discount included).
-function listLabel(userId, plan) {
+function listLabel(userId, plan, popularId = null) {
   const icon = plan.oncePerUser ? '🎁' : planIcon(plan);
-  if (plan.perDay) return `${icon} ${plan.title} — ${fmtNum(plan.price)}⭐/day`;
+  const tag = popularId && plan.id === popularId ? '🔥 ' : '';
+  if (plan.perDay) return `${tag}${icon} ${plan.title} — ${fmtNum(plan.price)}⭐/day`;
   const q = quote(plan, userId, null);
   const price = q.final === 0 ? 'FREE' : `${fmtNum(q.final)}⭐`;
-  return `${icon} ${plan.title} — ${price} / ${durationLabel(userId, plan.durationDays)}`;
+  return `${tag}${icon} ${plan.title} — ${price} / ${durationLabel(userId, plan.durationDays)}`;
+}
+
+// Approximate rupee value, shown only when the admin has set up UPI pricing
+// (the Stars-per-rupee rate is theirs; without it we would be guessing).
+function rupeeHint(stars) {
+  const s = settingsDb.load();
+  if (!s.upiEnabled || !(s.upiStarsPerRupee > 0)) return '';
+  return ` (≈ ₹${fmtNum(Math.round(stars / s.upiStarsPerRupee))})`;
+}
+
+// Example totals for a per-day plan, e.g. "7 days = 70⭐ · 15 days = 150⭐".
+function dayExamples(plan) {
+  const picks = [7, 15, 30].filter(d => d >= MIN_DAYS && d <= MAX_DAYS);
+  return picks.map(d => `${d} days = ${fmtNum(plan.price * d)}⭐${rupeeHint(plan.price * d)}`).join(' · ');
 }
 
 function discountBlock(userId, q) {
@@ -113,7 +130,7 @@ async function showPlanCard(ctx, plan, notice = '') {
 async function askDays(ctx, plan) {
   const userId = ctx.from.id;
   setState(userId, 'awaiting_days', { planId: plan.id });
-  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(plan.price) }), {
+  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(plan.price), examples: dayExamples(plan) }), {
     parse_mode: 'HTML',
     ...Markup.inlineKeyboard([
       [btn(t(userId, 'btn_quick_days', { days: QUICK_DAYS }), `plan_pick_${plan.id}_${QUICK_DAYS}`)],
@@ -317,7 +334,9 @@ async function doPurchase(ctx, plan, days = null) {
     ? t(userId, 'expiry_line', { date: fmtDate(subs[0].expiresAt) })
     : t(userId, 'lifetime_line');
 
-  const rows = [];
+  const rows = entries
+    .filter(e => e.inviteLink)
+    .map(e => [{ text: t(userId, 'btn_open_channel', { title: e.title }), url: e.inviteLink, style: 'success' }]);
   if (subs.length) rows.push([btnSuccess(t(userId, 'btn_enable_auto'), `autorenew_on_${subs[0].groupId}`)]);
   rows.push([btnPrimary(t(userId, 'btn_my_subs'), 'menu_subs'), btn(t(userId, 'home'), 'menu_main')]);
 
@@ -402,7 +421,8 @@ function register(bot) {
     const userId = ctx.from.id;
     const plans = listablePlans(p =>
       p.type === 'bundle' || (channelsDb.getById(p.channelIds[0]) || {}).active);
-    const rows = plans.map(p => [btnPrimary(listLabel(userId, p), `plan_view_${p.id}`)]);
+    const popularId = popularPlanId();
+    const rows = plans.map(p => [btnPrimary(listLabel(userId, p, popularId), `plan_view_${p.id}`)]);
     if (plansDb.listActiveTrials().length) rows.push([btnSuccess(t(userId, 'btn_trial'), 'plans_trials')]);
     rows.push([btnPrimary(t(userId, 'btn_my_subs'), 'menu_subs')]);
     rows.push([btn(t(userId, 'home'), 'menu_main')]);
