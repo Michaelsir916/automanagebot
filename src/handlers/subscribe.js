@@ -15,14 +15,12 @@ const { setState, getState, clearState, setCoupon, getCoupon, clearCoupon } = re
 const { btn, btnPrimary, btnSuccess, btnDanger, navRow } = require('../utils/keyboards');
 const { t } = require('../utils/i18n');
 const { escapeHtml, fmtDate, fmtNum, timeLeft } = require('../utils/format');
-const { quote, parseDays, MIN_DAYS, MAX_DAYS } = require('../services/pricing');
+const { quote, parseDays, limitsFor, quickDaysFor, purchaseBlock } = require('../services/pricing');
 const { popularPlanId } = require('../services/popularity');
 const settingsDb = require('../db/settings');
 
 const NO_PREVIEW = { link_preview_options: { is_disabled: true } };
 
-// One-tap choice on the "how many days" prompt; anything else is typed.
-const QUICK_DAYS = 7;
 
 function durationLabel(userId, days) {
   if (!(days > 0)) return 'Lifetime ♾';
@@ -64,7 +62,8 @@ function rupeeHint(stars) {
 
 // Example totals for a per-day plan, e.g. "7 days = 70⭐ · 15 days = 150⭐".
 function dayExamples(plan) {
-  const picks = [7, 15, 30].filter(d => d >= MIN_DAYS && d <= MAX_DAYS);
+  const { min, max } = limitsFor(plan);
+  const picks = [7, 15, 30].filter(d => d >= min && d <= max);
   return picks.map(d => `${d} days = ${fmtNum(plan.price * d)}⭐${rupeeHint(plan.price * d)}`).join(' · ');
 }
 
@@ -100,7 +99,7 @@ function planCardScreen(userId, plan, notice = '') {
       trial: plan.oncePerUser ? t(userId, 'trial_tag') : '',
       desc: plan.description ? `${escapeHtml(plan.description)}\n\n` : '',
       channels: channelTitles(plan.channelIds),
-      duration: plan.perDay ? t(userId, 'duration_choose', { min: MIN_DAYS, max: MAX_DAYS }) : durationLabel(userId, plan.durationDays),
+      duration: plan.perDay ? t(userId, 'duration_choose', limitsFor(plan)) : durationLabel(userId, plan.durationDays),
       priceBlock: plan.perDay ? t(userId, 'price_per_day', { price: fmtNum(plan.price) }) : discountBlock(userId, q),
       balance: fmtNum(walletsDb.getBalance(userId))
     }) +
@@ -130,13 +129,19 @@ async function showPlanCard(ctx, plan, notice = '') {
 async function askDays(ctx, plan) {
   const userId = ctx.from.id;
   setState(userId, 'awaiting_days', { planId: plan.id });
-  return ctx.reply(t(userId, 'ask_days', { min: MIN_DAYS, max: MAX_DAYS, price: fmtNum(plan.price), examples: dayExamples(plan) }), {
+  const { min, max } = limitsFor(plan);
+  const quick = quickDaysFor(plan).map(d => btn(t(userId, 'btn_quick_days', { days: d }), `plan_pick_${plan.id}_${d}`));
+  const quickRows = [];
+  for (let i = 0; i < quick.length; i += 3) quickRows.push(quick.slice(i, i + 3));
+  return ctx.reply(t(userId, 'ask_days', { min, max, price: fmtNum(plan.price), examples: dayExamples(plan) }), {
     parse_mode: 'HTML',
-    ...Markup.inlineKeyboard([
-      [btn(t(userId, 'btn_quick_days', { days: QUICK_DAYS }), `plan_pick_${plan.id}_${QUICK_DAYS}`)],
-      [btn(t(userId, 'cancel'), `plan_view_${plan.id}`)]
-    ])
+    ...Markup.inlineKeyboard([...quickRows, [btn(t(userId, 'cancel'), `plan_view_${plan.id}`)]])
   });
+}
+
+function blockMessage(userId, block) {
+  if (block.reason === 'after_expiry') return t(userId, 'blocked_after_expiry', { date: fmtDate(block.until) });
+  return t(userId, 'blocked_max_total', { max: block.maxTotal, remaining: block.remaining, allowed: block.allowed });
 }
 
 // Confirm screen: shows exactly what will be charged and the balance after.
@@ -153,8 +158,16 @@ async function showConfirm(ctx, plan, days = null) {
     return ctx.reply(t(userId, 'trial_used'), Markup.inlineKeyboard([navRow('menu_plans', t(userId, 'back'), t(userId, 'home'))]));
   }
 
-  const chosen = plan.perDay ? parseDays(days) : null;
+  const chosen = plan.perDay ? parseDays(days, plan) : null;
   if (plan.perDay && !chosen) return askDays(ctx, plan);
+
+  const block = purchaseBlock(plan, userId, plan.perDay ? chosen : plan.durationDays);
+  if (block) {
+    return ctx.reply(blockMessage(userId, block), {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([navRow(`plan_view_${plan.id}`, t(userId, 'back'), t(userId, 'home'))])
+    });
+  }
 
   const couponCode = getCoupon(userId, plan.id);
   let q = quote(plan, userId, couponCode, chosen);
@@ -252,7 +265,7 @@ async function doPurchase(ctx, plan, days = null) {
   if (!plan || !plan.active) return ctx.reply(t(userId, 'plan_unavailable'), back);
   if (plan.oncePerUser && usersDb.hasUsedTrial(userId, plan.id)) return ctx.reply(t(userId, 'trial_used'), back);
 
-  const chosen = plan.perDay ? parseDays(days) : null;
+  const chosen = plan.perDay ? parseDays(days, plan) : null;
   if (plan.perDay && !chosen) return askDays(ctx, plan);
 
   const repeatKey = `${userId}:${plan.id}`;
@@ -261,6 +274,9 @@ async function doPurchase(ctx, plan, days = null) {
     const { text, kb } = mySubsScreen(userId);
     return ctx.reply(text, { parse_mode: 'HTML', ...kb });
   }
+
+  const block = purchaseBlock(plan, userId, plan.perDay ? chosen : plan.durationDays);
+  if (block) return ctx.reply(blockMessage(userId, block), { parse_mode: 'HTML', ...back });
 
   const couponCode = getCoupon(userId, plan.id);
   const q = quote(plan, userId, couponCode, chosen);
@@ -513,8 +529,8 @@ function register(bot) {
     const userId = ctx.from.id;
     const plan = plansDb.getById(state.data.planId);
     if (!plan) { clearState(userId); return ctx.reply(t(userId, 'plan_unavailable')); }
-    const days = parseDays(ctx.message.text);
-    if (!days) return ctx.reply(t(userId, 'days_invalid', { min: MIN_DAYS, max: MAX_DAYS }));
+    const days = parseDays(ctx.message.text, plan);
+    if (!days) return ctx.reply(t(userId, 'days_invalid', limitsFor(plan)));
     clearState(userId);
     return showConfirm(ctx, plan, days);
   });
