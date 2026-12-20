@@ -6,6 +6,7 @@ const auditDb = require('../../db/audit');
 const { genId } = require('../../utils/ids');
 const { setState, getState, clearState } = require('../../state');
 const { btnPrimary, btnSuccess, btnDanger } = require('../../utils/keyboards');
+const { limitsFor, quickDaysFor, MIN_DAYS, MAX_DAYS } = require('../../services/pricing');
 
 function requirePerm(ctx) {
   return adminsDb.hasPermission(ctx.from.id, 'manage_plans');
@@ -49,7 +50,98 @@ function bundleSelectKeyboard(selected) {
   return Markup.inlineKeyboard(rows);
 }
 
+// ---------- Day rules (per plan) ----------
+function rulesText(plan) {
+  const { min, max } = limitsFor(plan);
+  const total = Number(plan.maxTotalDays) || 0;
+  return (
+    `📏 <b>Day rules</b> — ${plan.title}\n\n` +
+    (plan.perDay
+      ? `Minimum days: <b>${min}</b>\nMaximum days: <b>${max}</b>\nQuick-pick buttons: <b>${quickDaysFor(plan).join(', ')}</b>\n`
+      : 'Fixed-length plan: minimum/maximum/quick-picks apply to per-day plans only.\n') +
+    `Max total days per member: <b>${total > 0 ? total : 'no limit'}</b>\n` +
+    `Top-up while active: <b>${plan.extendRule === 'after_expiry' ? 'not allowed (buy again after it ends)' : 'allowed (days are added)'}</b>`
+  );
+}
+
+function rulesKeyboard(plan) {
+  const rows = [];
+  if (plan.perDay) {
+    rows.push([btnPrimary('⬇️ Min days', `admin_plan_rule_min_${plan.id}`), btnPrimary('⬆️ Max days', `admin_plan_rule_max_${plan.id}`)]);
+    rows.push([btnPrimary('🔘 Quick-pick days', `admin_plan_rule_quick_${plan.id}`)]);
+  }
+  rows.push([btnPrimary('🔒 Max total days', `admin_plan_rule_total_${plan.id}`)]);
+  rows.push([btnPrimary(plan.extendRule === 'after_expiry' ? '🔁 Allow top-up while active' : '⛔ Block top-up while active', `admin_plan_rule_extend_${plan.id}`)]);
+  rows.push([btnDanger('♻️ Reset all rules', `admin_plan_rule_reset_${plan.id}`)]);
+  rows.push([Markup.button.callback('⬅️ Back', plan.auto ? 'admin_channels' : `admin_plan_view_${plan.id}`)]);
+  return Markup.inlineKeyboard(rows);
+}
+
+async function showRules(ctx, plan) {
+  return ctx.reply(rulesText(plan), { parse_mode: 'HTML', ...rulesKeyboard(plan) });
+}
+
+const RULE_PROMPTS = {
+  min: `Send the MINIMUM days a member can buy (${MIN_DAYS}-${MAX_DAYS}):`,
+  max: `Send the MAXIMUM days a member can buy (${MIN_DAYS}-${MAX_DAYS}):`,
+  quick: 'Send the one-tap day buttons separated by spaces, e.g. <code>3 7 15 30</code> (up to 6). Send 0 to go back to the default.',
+  total: 'Send the most days a member may hold in total (remaining + new), e.g. <code>60</code>. Send 0 for no limit.'
+};
+
 function register(bot) {
+  bot.action(/^admin_plan_rules_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    const plan = plansDb.getById(ctx.match[1]);
+    if (!plan) return ctx.reply('Plan not found.');
+    await showRules(ctx, plan);
+  });
+
+  bot.action(/^admin_plan_rule_(min|max|quick|total)_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    const plan = plansDb.getById(ctx.match[2]);
+    if (!plan) return ctx.reply('Plan not found.');
+    setState(ctx.from.id, 'admin_plan_rule', { planId: plan.id, field: ctx.match[1] });
+    await ctx.reply(RULE_PROMPTS[ctx.match[1]], { parse_mode: 'HTML' });
+  });
+
+  bot.action(/^admin_plan_rule_extend_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    const plan = plansDb.getById(ctx.match[1]);
+    if (!plan) return ctx.reply('Plan not found.');
+    const extendRule = plan.extendRule === 'after_expiry' ? 'extend' : 'after_expiry';
+    const next = plansDb.update(plan.id, { extendRule });
+    auditDb.add(ctx.from.id, 'plan', `${plan.title} top-up rule = ${extendRule}`);
+    await showRules(ctx, next);
+  });
+
+  bot.action(/^admin_plan_rule_reset_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    const plan = plansDb.getById(ctx.match[1]);
+    if (!plan) return ctx.reply('Plan not found.');
+    const next = plansDb.update(plan.id, { minDays: null, maxDays: null, quickDays: null, maxTotalDays: null, extendRule: 'extend' });
+    auditDb.add(ctx.from.id, 'plan', `${plan.title} day rules reset`);
+    await showRules(ctx, next);
+  });
+
+  // ---------- Clone ----------
+  bot.action(/^admin_plan_clone_(\S+)$/, async ctx => {
+    await ctx.answerCbQuery();
+    if (!requirePerm(ctx)) return;
+    const plan = plansDb.getById(ctx.match[1]);
+    if (!plan) return ctx.reply('Plan not found.');
+    const copy = { ...plan, id: genId('plan'), title: `${plan.title} (copy)`, active: false, createdAt: new Date().toISOString(), createdBy: ctx.from.id };
+    delete copy.auto;
+    plansDb.add(copy);
+    auditDb.add(ctx.from.id, 'plan', `cloned ${plan.title}`);
+    await ctx.reply('📑 Cloned with all prices and rules. The copy is inactive until you activate it.', {
+      ...Markup.inlineKeyboard([[btnPrimary('Open the copy', `admin_plan_view_${copy.id}`)]])
+    });
+  });
+
   bot.action('admin_plans', async ctx => {
     await ctx.answerCbQuery();
     if (!requirePerm(ctx)) return;
@@ -111,6 +203,7 @@ function register(bot) {
             : [btnPrimary('📅 Edit Duration', `admin_plan_edit_duration_${plan.id}`), btnPrimary('💰 Edit Price', `admin_plan_edit_price_${plan.id}`)],
           plan.perDay ? [] : [btnPrimary('🔄 Switch to per-day', `admin_plan_perday_${plan.id}`)],
           [btnPrimary('🧪 Edit Test Price', `admin_plan_edit_testprice_${plan.id}`)],
+          [btnPrimary('📏 Day rules', `admin_plan_rules_${plan.id}`), btnPrimary('📑 Clone', `admin_plan_clone_${plan.id}`)],
           [plan.active ? btnDanger('⏸ Deactivate', `admin_plan_toggle_${plan.id}`) : btnSuccess('▶️ Activate', `admin_plan_toggle_${plan.id}`)],
           [btnDanger('🗑 Delete', `admin_plan_delete_${plan.id}`)],
           [Markup.button.callback('⬅️ Back', 'admin_plans')]
@@ -188,6 +281,45 @@ function register(bot) {
   bot.on('text', async (ctx, next) => {
     const state = getState(ctx.from.id);
     if (!state) return next();
+
+    if (state.step === 'admin_plan_rule') {
+      const plan = plansDb.getById(state.data.planId);
+      clearState(ctx.from.id);
+      if (!plan) return ctx.reply('Plan not found.');
+      const text = ctx.message.text.trim();
+      const { min, max } = limitsFor(plan);
+      const field = state.data.field;
+      let patch = null;
+      let error = null;
+
+      if (field === 'quick') {
+        if (text === '0') patch = { quickDays: null };
+        else {
+          const nums = Array.from(new Set(text.split(/[\s,]+/).map(Number)));
+          if (!nums.length || nums.length > 6 || nums.some(n => !Number.isInteger(n) || n < min || n > max)) {
+            error = `Send 1-6 whole numbers between ${min} and ${max}, or 0 to reset.`;
+          } else patch = { quickDays: nums.sort((a, b) => a - b) };
+        }
+      } else {
+        const n = Number(text);
+        if (!/^\d{1,4}$/.test(text)) error = 'Send a whole number.';
+        else if (field === 'total') {
+          if (n > 3650) error = 'That is too large (max 3650).';
+          else patch = { maxTotalDays: n || null };
+        } else if (n < MIN_DAYS || n > MAX_DAYS) error = `Send a number from ${MIN_DAYS} to ${MAX_DAYS}.`;
+        else if (field === 'min') {
+          if (n > max) error = `Minimum cannot be above the maximum (${max}).`;
+          else patch = { minDays: n };
+        } else if (field === 'max') {
+          if (n < min) error = `Maximum cannot be below the minimum (${min}).`;
+          else patch = { maxDays: n };
+        }
+      }
+      if (error) return ctx.reply(`⚠️ ${error}`, rulesKeyboard(plan));
+      const next = plansDb.update(plan.id, patch);
+      auditDb.add(ctx.from.id, 'plan', `${plan.title} rule ${field} = ${JSON.stringify(Object.values(patch)[0])}`);
+      return showRules(ctx, next);
+    }
 
     if (state.step === 'admin_plan_bundle_title') {
       const title = ctx.message.text.trim();

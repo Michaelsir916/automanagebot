@@ -87,6 +87,7 @@ function register(bot) {
             [btnPrimary(plan.description ? '📝 Edit Description' : '📝 Add Description', `admin_ch_desc_${channel.id}`)],
             [btnPrimary(plan.perDay ? '✏️ Edit Price per Day' : '✏️ Edit Price', `admin_plan_edit_price_${plan.id}`)],
             [btnPrimary('🧪 Edit Test Price', `admin_plan_edit_testprice_${plan.id}`)],
+            [btnPrimary('📏 Day rules', `admin_plan_rules_${plan.id}`)],
             ...(plan.perDay ? [] : [[
               btnPrimary('📅 Edit Duration', `admin_plan_edit_duration_${plan.id}`),
               btnPrimary('🔄 Switch to per-day', `admin_plan_perday_${plan.id}`)

@@ -78,6 +78,9 @@ function register(bot) {
     if (!adminsDb.isAdmin(ctx.from.id)) return;
     const rows = [[btnPrimary('🔍 Find User', 'admin_user_search')]];
     if (adminsDb.hasPermission(ctx.from.id, 'support')) rows[0].push(btnPrimary('🎫 Tickets', 'admin_tickets'));
+    const r2 = [btnPrimary('⏰ Expiring soon', 'admin_expiring')];
+    if (adminsDb.hasPermission(ctx.from.id, 'wallet_adjust')) r2.push(btnPrimary('🎁 Bulk +days', 'admin_bulk_grant'));
+    rows.push(r2);
     if (adminsDb.hasPermission(ctx.from.id, 'ban')) {
       rows.push([btnDanger('🚫 Ban List', 'admin_bans'), btnDanger('🗑 Removed Members', 'admin_removed_members')]);
     }
