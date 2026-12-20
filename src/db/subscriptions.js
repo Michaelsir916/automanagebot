@@ -227,5 +227,5 @@ module.exports = {
   importLegacy, exportLegacy,
   start, startGroup, get, markExpired, listActiveExpired, listByUser,
   listByGroup, setAutoRenew, setGroupAutoRenew, renewGroup, listGroupsDueForRenewal,
-  listAll, countActiveUsers, setGroupFlag, listGroupsByUser, listActiveGroupsEndingBefore, listExpiredGroupsBetween, hasActive, findActiveGroupByPlan, hasHadPlan, revokeGroup
+  listAll, countActiveUsers, setGroupFlag, listGroupsByUser, listActiveGroupsEndingBefore, listExpiredGroupsBetween, hasActive, findActiveGroupByPlan, hasHadPlan, revokeGroup, updateGroup
 };
