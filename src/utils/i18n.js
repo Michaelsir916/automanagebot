@@ -129,6 +129,8 @@ const S = {
     plans_title: '🛒 <b>What do you want to buy?</b>\n\nPick a channel or a bundle. You choose how many days.',
     no_plans: 'Nothing is on sale right now. Please check back later.',
     btn_quick_days: '📅 {days} days',
+    blocked_after_expiry: '⏳ You already have this plan active until <b>{date}</b>. You can buy it again once it ends.',
+    blocked_max_total: '⚠️ This plan allows at most <b>{max} days</b> in total. You have {remaining} day(s) left, so you can add up to <b>{allowed}</b> more.',
     btn_open_channel: '📢 Open {title}',
     btn_trial: '🎁 Free/Trial Plans',
     no_bundles: 'No bundles right now.',
@@ -211,6 +213,9 @@ const S = {
     remind_discount: '\n🔁 Renewal discount: <b>{pct}%</b>',
     remind_warn_balance: '\n\n⚠️ Auto-renew is ON but your balance ({balance}⭐) is below the price ({price}⭐). Please recharge.',
     btn_renew_now: '🔁 Renew now',
+    grant_added: '🎁 <b>{days} day(s)</b> were added to <b>{title}</b>.\nReason: {reason}\nNew expiry: {date}',
+    grant_removed: 'ℹ️ <b>{days} day(s)</b> were removed from <b>{title}</b>.\nReason: {reason}\nNew expiry: {date}',
+    expiry_nudge: '⏰ Your <b>{title}</b> ends in <b>{left}</b>. Renew now to keep your access.',
     expired_msg: '⌛ Your access to <b>{titles}</b> has expired and you were removed.\n\nTap below to renew and get fresh join link(s) instantly.',
     autorenew_failed:
       '⚠️ Auto-renew for <b>{title}</b> failed — balance ({balance}⭐) is below the price ({price}⭐).\n\n' +
